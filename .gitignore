@@ -26,6 +26,8 @@
 *.pem
 .pi/
 nohup.out
+/.agents/
+/skills-lock.json
 
 # debug
 npm-debug.log*
