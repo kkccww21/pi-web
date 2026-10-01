@@ -24,6 +24,8 @@
 # misc
 .DS_Store
 *.pem
+.pi/
+nohup.out
 
 # debug
 npm-debug.log*
