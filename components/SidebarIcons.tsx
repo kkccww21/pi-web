@@ -122,6 +122,17 @@ export function ForkIcon(props: SidebarIconProps) {
   );
 }
 
+/** An arrow leaving a box: a session row's "Open in new tab" (a browser tab, not a copy). */
+export function OpenInNewTabIcon(props: SidebarIconProps) {
+  return (
+    <SidebarIcon {...props}>
+      <path d="M14 4h6v6" />
+      <path d="M20 4 11 13" />
+      <path d="M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4" />
+    </SidebarIcon>
+  );
+}
+
 export function TrashIcon(props: SidebarIconProps) {
   return (
     <SidebarIcon {...props}>
@@ -177,6 +188,15 @@ export function TerminalIcon(props: SidebarIconProps) {
   );
 }
 
+export function ClockIcon(props: SidebarIconProps) {
+  return (
+    <SidebarIcon {...props}>
+      <circle cx="12" cy="12" r="9" />
+      <path d="M12 7v5l3 2" />
+    </SidebarIcon>
+  );
+}
+
 export function SearchIcon(props: SidebarIconProps) {
   return (
     <SidebarIcon {...props}>
@@ -227,6 +247,16 @@ export function EyeIcon(props: SidebarIconProps) {
 
 export function MessageIcon(props: SidebarIconProps) {
   return <SidebarIcon {...props}><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" /></SidebarIcon>;
+}
+
+/** "@ mention in chat": the files tab's and the file viewer's insert-a-reference button. */
+export function MentionIcon({ size = 11, ...props }: SidebarIconProps) {
+  return (
+    <SidebarIcon {...props} size={size} strokeWidth={2.2}>
+      <circle cx="12" cy="12" r="4" />
+      <path d="M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-4 8" />
+    </SidebarIcon>
+  );
 }
 
 /**

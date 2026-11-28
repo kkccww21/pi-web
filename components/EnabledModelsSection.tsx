@@ -11,6 +11,9 @@ import {
   isLastEnabledModel,
 } from "./enabled-models-helpers";
 import { ConfigButton, ConfigSwitch } from "./SettingsUi";
+import { ModelContextWindow, type ModelContextSettings } from "./ModelContextWindow";
+import { readJsonOrThrow } from "@/lib/fetch-json";
+import { errorMessage } from "@/lib/errors";
 
 /**
  * Model switches backed by pi's `enabledModels` setting.
@@ -90,14 +93,13 @@ export function useEnabledModels(cwd?: string | null): EnabledModelsController {
     const query = cwd ? `?cwd=${encodeURIComponent(cwd)}` : "";
     fetch(`/api/models/enabled${query}`, { signal: controller.signal })
       .then(async (res) => {
-        const data = await res.json() as EnabledModelsView & { error?: string };
-        if (!res.ok || data.error) throw new Error(data.error ?? `HTTP ${res.status}`);
+        const data = await readJsonOrThrow<EnabledModelsView>(res);
         setView(data);
         setFailure(null);
       })
       .catch((error: unknown) => {
         if (controller.signal.aborted) return;
-        setFailure({ message: error instanceof Error ? error.message : String(error) });
+        setFailure({ message: errorMessage(error) });
       })
       .finally(() => {
         if (!controller.signal.aborted) setLoading(false);
@@ -130,7 +132,7 @@ export function useEnabledModels(cwd?: string | null): EnabledModelsController {
         }
         setView(data);
       } catch (error) {
-        setFailure({ message: error instanceof Error ? error.message : String(error) });
+        setFailure({ message: errorMessage(error) });
       } finally {
         pendingRef.current = null;
         setPending(null);
@@ -339,8 +341,7 @@ function useCatalogRefresh(providerId: string, onChanged: () => void) {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ provider: providerId }),
         });
-        const data = await res.json() as CatalogRefreshResponse;
-        if (!res.ok || data.error) throw new Error(data.error ?? `HTTP ${res.status}`);
+        const data = await readJsonOrThrow<CatalogRefreshResponse>(res);
         if (data.reason === "offline") setNote("models.catalogOffline");
         else if (!data.completed) setNote("models.catalogUnreachable");
         else setNote(data.changed ? "models.catalogUpdated" : "models.catalogUnchanged");
@@ -361,14 +362,19 @@ function useCatalogRefresh(providerId: string, onChanged: () => void) {
 export function EnabledModelsSection({
   providerId,
   controller,
+  contextSettings,
+  emptyCatalogHint,
 }: {
   providerId: string;
   controller: EnabledModelsController;
+  contextSettings?: ModelContextSettings;
+  emptyCatalogHint?: string;
 }) {
   const { t } = useI18n();
   const [query, setQuery] = useState("");
   const { view, loading, pending, failure } = controller;
-  const provider = findProviderView(view, providerId);
+  const provider = findProviderView(view, providerId)
+    ?? (emptyCatalogHint && !failure ? { id: providerId, models: [], enabledCount: 0 } : undefined);
   const catalog = useCatalogRefresh(providerId, controller.refresh);
   const noteId = useId();
 
@@ -392,6 +398,7 @@ export function EnabledModelsSection({
   const editable = view?.editable === true;
   const scopeNoteId = `${noteId}-scope`;
   const lastModelNoteId = `${noteId}-last`;
+  const contextNoteId = `${noteId}-context`;
   const disableBlockedByLastModel = editable && !bulk.canDisable && bulk.disableRefs.length > 0;
   const showLastModelNote = disableBlockedByLastModel || (editable && shown.some((model) => isLastEnabledModel(view, model)));
   // A provider-wide action is resolved server-side so models the browser has
@@ -453,11 +460,15 @@ export function EnabledModelsSection({
           className="enabled-models-filter"
         />
       )}
+      {contextSettings && provider.models.length > 0 && <div id={contextNoteId} className="enabled-models-note">{t("models.contextOverrideHelp")}</div>}
       <div className="enabled-models-list">
         {shown.length === 0 ? (
-          <div className="enabled-models-empty">{t("models.enabledNoMatches")}</div>
+          <div className="enabled-models-empty">{(provider.models.length === 0 && emptyCatalogHint) || t("models.enabledNoMatches")}</div>
         ) : shown.map((model) => {
           const lastOne = isLastEnabledModel(view, model);
+          const override = contextSettings?.overrides?.[model.id];
+          const contextValue = override && typeof override === "object" && !Array.isArray(override)
+            ? (override as Record<string, unknown>).contextWindow : undefined;
           return (
             <div key={model.ref} className="enabled-models-row">
               <span className="enabled-models-row-text">
@@ -468,6 +479,16 @@ export function EnabledModelsSection({
                 <span className="enabled-models-pin" title={t("models.enabledPinHint")}>
                   {model.thinkingPin}
                 </span>
+              )}
+              {contextSettings && (
+                <ModelContextWindow
+                  modelName={model.name}
+                  effective={model.contextWindow}
+                  value={contextValue}
+                  disabled={contextSettings.disabled}
+                  describedBy={contextNoteId}
+                  onChange={(value) => contextSettings.onChange(model.id, value)}
+                />
               )}
               <ConfigSwitch
                 checked={model.enabled}

@@ -19,8 +19,7 @@ import {
   mcpSignInShared,
   type McpSignInRun,
 } from "./mcp-sign-in-helpers";
-
-type Translate = ReturnType<typeof useI18n>["t"];
+import type { Translate } from "@/lib/i18n/types";
 
 /**
  * Why a sign-in request or Sign out failed, in sign-in words where the reason
@@ -41,13 +40,16 @@ function signInFailureText(failure: McpActionFailure, t: Translate, timedOutKey 
  * sign-in page as a link with the paste box always shown, since a browser on
  * another device cannot reach the loopback listener the page sends it back
  * to; and how it ended. Why a button cannot be used is visible text it points
- * at. A server with its own Authorization header does not sign in.
+ * at. A server with its own Authorization header does not sign in and gets
+ * no row: the Headers row lists that header.
  */
 export function McpSignInRow({
   server,
   run,
   block,
   signOutBlock,
+  blockSaidBy,
+  signOutBlockSaidBy,
   controlsBusy,
   signingOut,
   onSignIn,
@@ -62,6 +64,10 @@ export function McpSignInRow({
   block: McpTestBlock | undefined;
   /** Why Sign out cannot be used. */
   signOutBlock: McpTestBlock | undefined;
+  /** The id of a notice above the list that already says `block`: no line repeats it here. */
+  blockSaidBy?: string;
+  /** Likewise for `signOutBlock`. */
+  signOutBlockSaidBy?: string;
   /** A change of the panel is on its way; Sign out is one. */
   controlsBusy: boolean;
   signingOut: boolean;
@@ -88,6 +94,8 @@ export function McpSignInRow({
   }, [active]);
 
   if (!server.usesOAuth) {
+    // Its own Authorization header, which the Headers row lists, is how it signs in: nothing to add.
+    if (server.authProvider === undefined && server.headerNames.some((header) => header.toLowerCase() === "authorization")) return null;
     return (
       <ConfigDetailGridRow label={t("mcp.detail.signIn")}>
         {server.authProvider !== undefined
@@ -162,8 +170,8 @@ export function McpSignInRow({
             {t(run.signedOut.removed ? "mcp.signIn.signedOutDone" : "mcp.signIn.signedOutNothing")}
           </span>
         )}
-        {block && <span id={blockId} className="mcp-config-line is-dim">{t(MCP_SIGN_IN_BLOCK_KEYS[block])}</span>}
-        {!block && signOutBlock && offersSignOut && !active && (
+        {block && !blockSaidBy && <span id={blockId} className="mcp-config-line is-dim">{t(MCP_SIGN_IN_BLOCK_KEYS[block])}</span>}
+        {!block && signOutBlock && !signOutBlockSaidBy && offersSignOut && !active && (
           <span id={signOutBlockId} className="mcp-config-line is-dim">{t(MCP_SIGN_IN_BLOCK_KEYS[signOutBlock])}</span>
         )}
         <div className="mcp-sign-in-actions">
@@ -185,7 +193,7 @@ export function McpSignInRow({
               variant="primary"
               disabled={signInDisabled}
               aria-busy={starting || undefined}
-              aria-describedby={block ? blockId : undefined}
+              aria-describedby={block ? (blockSaidBy ?? blockId) : undefined}
               onClick={() => onSignIn(server)}
             >
               {starting ? t("mcp.signIn.starting") : t("mcp.signIn.button")}
@@ -196,7 +204,7 @@ export function McpSignInRow({
               size="small"
               disabled={signOutDisabled}
               aria-busy={signingOut || undefined}
-              aria-describedby={signOutBlock ? (block ? blockId : signOutBlockId) : undefined}
+              aria-describedby={signOutBlock ? (block ? (blockSaidBy ?? blockId) : (signOutBlockSaidBy ?? signOutBlockId)) : undefined}
               onClick={() => onSignOut(server)}
             >
               {signingOut ? t("mcp.signIn.signingOut") : t("mcp.signIn.signOut")}
@@ -287,7 +295,7 @@ function McpSignInAuthorize({
 /**
  * How the panel's last sign-in ended, and for a failure the SDK's words. A
  * `shared` one names the entry it was recorded for instead of pointing at
- * this entry's Connection row.
+ * this entry's Status row.
  */
 function McpSignInOutcome({ flow, shared }: { flow: McpSignInFlowInfo; shared: boolean }) {
   const { t } = useI18n();

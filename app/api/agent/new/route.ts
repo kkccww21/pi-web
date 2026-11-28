@@ -5,14 +5,13 @@ import { randomUUID } from "crypto";
 import { allowFileRoot } from "@/lib/file-access";
 import { invalidateSessionListCache } from "@/lib/session-reader";
 import { startRpcSession } from "@/lib/rpc-manager";
-
-const THINKING_LEVELS = new Set<ThinkingLevel>(["off", "minimal", "low", "medium", "high", "xhigh", "max"]);
+import { cwdMissingBody } from "@/lib/missing-cwd";
+import { isThinkingLevel } from "@/lib/thinking-levels";
+import { errorMessage } from "@/lib/errors";
 
 function parseThinkingLevel(value: unknown): ThinkingLevel | undefined {
   if (value === undefined) return undefined;
-  if (typeof value === "string" && THINKING_LEVELS.has(value as ThinkingLevel)) {
-    return value as ThinkingLevel;
-  }
+  if (isThinkingLevel(value)) return value;
   throw new Error(`Invalid thinking level: ${String(value)}`);
 }
 // POST /api/agent/new  body: { cwd: string; type: string; message?: string; ... }
@@ -37,7 +36,7 @@ export async function POST(req: Request) {
     }
     if (!existsSync(cwd)) {
       return NextResponse.json({
-        error: `Directory does not exist: ${cwd}`,
+        ...cwdMissingBody(cwd),
         ...(commandType === "prompt"
           ? { code: "prompt_rejected", accepted: false }
           : {}),
@@ -67,6 +66,8 @@ export async function POST(req: Request) {
     allowFileRoot(cwd);
     invalidateSessionListCache();
 
+    // Answers before session_start has finished when it waits on an extension dialog (#1678):
+    // the page opens the event stream that shows the dialog only once this reply names the id.
     const state = await session.send({ type: "get_state" }) as {
       model?: { id: string; provider: string };
       thinkingLevel?: string;
@@ -98,7 +99,7 @@ export async function POST(req: Request) {
     });
   } catch (error) {
     return NextResponse.json({
-      error: error instanceof Error ? error.message : String(error),
+      error: errorMessage(error),
       ...(commandType === "prompt" && !promptAccepted
         ? { code: "prompt_rejected", accepted: false }
         : {}),

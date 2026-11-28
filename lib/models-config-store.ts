@@ -1,15 +1,13 @@
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { writePrivateFileAtomicSync } from "./atomic-file";
 import { stripJsonComments } from "./jsonc";
 import { invalidateModelsCache } from "./models-cache";
+import { isRecord } from "./is-record";
+import { errorMessage } from "./errors";
 
 const MODEL_COST_KEYS = ["input", "output", "cacheRead", "cacheWrite"] as const;
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 function normalizeModelCost(value: unknown): Record<string, unknown> | undefined {
   if (!isRecord(value)) return undefined;
@@ -89,7 +87,7 @@ export function readModelsConfig(
     parsed = JSON.parse(stripJsonComments(content));
   } catch (error) {
     throw new ModelsConfigReadError(
-      `Failed to read ${modelsPath}: ${error instanceof Error ? error.message : String(error)}`,
+      `Failed to read ${modelsPath}: ${errorMessage(error)}`,
     );
   }
   if (!isRecord(parsed)) {
@@ -108,6 +106,20 @@ export function writeModelsConfig(
   const dir = dirname(modelsPath);
   if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
   const normalized = normalizeModelsConfigCosts(sanitizeModelsConfig(data));
-  writePrivateFileAtomicSync(modelsPath, JSON.stringify(normalized, null, 2));
+  // models.json may be a symbolic link (a dotfiles setup). The atomic write
+  // renames a temp file over the destination path, which would replace the
+  // link itself and leave its target holding the old contents, so write
+  // through the resolved path instead. A dangling link is refused: the read
+  // guard above reports it as missing, and replacing it would silently break
+  // the user's link.
+  let writePath = modelsPath;
+  if (lstatSync(modelsPath, { throwIfNoEntry: false })?.isSymbolicLink()) {
+    try {
+      writePath = realpathSync(modelsPath);
+    } catch {
+      throw new ModelsConfigReadError(`Failed to write ${modelsPath}: dangling symbolic link`);
+    }
+  }
+  writePrivateFileAtomicSync(writePath, JSON.stringify(normalized, null, 2));
   invalidateModelsCache();
 }

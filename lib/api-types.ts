@@ -11,6 +11,12 @@ export interface SubagentSettingsResponse {
   maxConcurrent: number;
 }
 
+export interface HttpProxySettingsResponse {
+  enabled: boolean;
+  displayAddress: string | null;
+  sources: { http: string; https: string };
+}
+
 /** Code mode's one choice (ADR 0006): Automatic writes nothing, Always on adds `+codemode` to the global defaultTools. */
 export type McpCodemodePreference = "automatic" | "always";
 
@@ -41,6 +47,8 @@ export interface CodemodeModeSetting {
 export interface ToolSettingsResponse {
   isWindows: boolean;
   powerShellEnabled: boolean;
+  /** The built-in tools the global defaultTools starts sessions with; "bash" is the active shell. */
+  builtinTools: string[];
   /** "always" when the global defaultTools starts sessions with codemode active (ADR 0006). */
   codemode: McpCodemodePreference;
   /** The global `codemode.mode`. */
@@ -101,6 +109,10 @@ export interface SkillsResponse {
   skills: SkillInfo[];
   diagnostics: ResourceDiagnostic[];
   projectResourcesLoaded: boolean;
+}
+
+export interface SkillContentResponse {
+  content: string;
 }
 
 /** One file of a bulk `PATCH /api/skills`; `error` means it was left as it was. */
@@ -352,9 +364,8 @@ export interface McpTestResult {
   /** At most `MCP_TEST_MAX_TOOLS`, in the server's order; `toolCount` counts all of them. */
   tools: McpTestTool[];
   toolCount: number;
-  /** Present when the server offers resources. */
-  resources?: number;
-  resourceTemplates?: number;
+  /** Present when the server offers resources, which pi lists only when a resource tool asks. */
+  resources?: true;
   serverInfo?: { name: string; version: string; title?: string };
   /** The folder a stdio server ran in. */
   cwd?: string;

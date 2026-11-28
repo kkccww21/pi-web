@@ -20,6 +20,7 @@ import type {
 import { useI18n } from "@/hooks/useI18n";
 import { displayPathWithin, shortenPath } from "@/lib/display-path";
 import {
+  displayMcpPath,
   mcpFieldLabel,
   mcpFileProblemDetail,
   mcpOverrideNotice,
@@ -109,6 +110,7 @@ import {
   mcpSessionStateView,
   mcpSessionSummaryKey,
   mcpStatusDot,
+  mcpStatusRowState,
   mcpStatusTimeText,
   mcpTestAnswerOutdates,
   mcpTestBlock,
@@ -143,6 +145,8 @@ import {
   type McpNoticeText,
   type McpRowContext,
   type McpServerGroup,
+  type McpServerRowState,
+  type McpStateTone,
   type McpTestBlock,
   type McpTestRun,
   type McpWriteBlock,
@@ -166,9 +170,8 @@ import {
   postMcpSignIn,
   type McpSignInRun,
 } from "./mcp-sign-in-helpers";
-import { projectTrustReloadKey } from "./settings-ui-helpers";
-
-type Translate = ReturnType<typeof useI18n>["t"];
+import { projectTrustReloadKey, scopeLabel } from "./settings-ui-helpers";
+import type { Translate } from "@/lib/i18n/types";
 
 /** What the panel has loaded; a project the route refused leaves the global listing and `projectError`. */
 export type McpConfigLoad =
@@ -176,19 +179,11 @@ export type McpConfigLoad =
   | { state: "failed"; error: McpLoadFailure }
   | { state: "loaded"; data: McpResponse; projectError?: McpLoadFailure };
 
-function scopeLabel(scope: McpScope, t: Translate): string {
-  return scope === "project" ? t("skills.scope.project") : t("skills.scope.global");
-}
-
 /** A path as the panel shows it: the home folder as `~`, hidden characters escaped. */
-function displayPath(path: string): string {
-  return revealHiddenCharacters(shortenPath(path));
-}
-
-/** A notice's text, with any `path` parameter shown as `displayPath()` shows it. */
+/** A notice's text, with any `path` parameter shown as `displayMcpPath()` shows it. */
 function noticeText({ key, params }: McpNoticeText, t: Translate): string {
   if (!params) return t(key);
-  return t(key, params.path === undefined ? params : { ...params, path: displayPath(params.path) });
+  return t(key, params.path === undefined ? params : { ...params, path: displayMcpPath(params.path) });
 }
 
 /** A refusal's translated reason, or for an internal or network failure its diagnostic. */
@@ -553,7 +548,7 @@ export function McpConfig({
   }, [activeFlowsKey, pollRound]);
 
   // A sign-in that ended changed mcp-auth.json and recorded what connecting
-  // found: the overview is read again, for Signed in and the Connection row.
+  // found: the overview is read again, for Signed in and the Status row.
   const previousSignInsRef = useRef(signIns);
   useEffect(() => {
     const previous = previousSignInsRef.current;
@@ -1019,7 +1014,7 @@ export function McpConfigView({
           </ConfigNotice>
         )}
         {hostInactive && (
-          <ConfigNotice>{t("mcp.hostInactive", { path: displayPath(hostInactive.cwd), owner: displayPath(hostInactive.owner) })}</ConfigNotice>
+          <ConfigNotice>{t("mcp.hostInactive", { path: displayMcpPath(hostInactive.cwd), owner: displayMcpPath(hostInactive.owner) })}</ConfigNotice>
         )}
         {load.state === "loaded" && load.projectError && (
           <ConfigNotice>{t("mcp.projectNotListed", { reason: failureText(load.projectError, t) })}</ConfigNotice>
@@ -1036,7 +1031,7 @@ export function McpConfigView({
               </ConfigButton>
             )}
           >
-            {t("mcp.removed", { name: revealHiddenCharacters(undo.name), path: displayPath(undo.path) })}
+            {t("mcp.removed", { name: revealHiddenCharacters(undo.name), path: displayMcpPath(undo.path) })}
             {undo.error && <> {t("mcp.undoFailed")} {actionFailureText(undo.error, t)}</>}
           </ConfigNotice>
         )}
@@ -1136,6 +1131,8 @@ export function McpConfigView({
                 toolSearchDisabled={data.toolSearchDisabled}
                 autoEnable={autoEnable}
                 block={writeBlock(selectedServer.scope)}
+                blockNoticeId={blockNoticeId(writeBlock(selectedServer.scope))}
+                uncheckedSaid={unavailable?.key === "mcp.unavailable.internals-unavailable"}
                 inProject={mcpInProjectView(selectedServer, data)}
                 inProjectBlock={writeBlock("project")}
                 savedWhileOff={!data.mcp.available && !writesOff}
@@ -1165,7 +1162,7 @@ export function McpConfigView({
             ) : (
               <ConfigEmptyState>
                 {emptyKey === "mcp.empty"
-                  ? t(emptyKey, { globalPath: displayPath(globalFile?.path ?? "~/.pi/agent/mcp.json") })
+                  ? t(emptyKey, { globalPath: displayMcpPath(globalFile?.path ?? "~/.pi/agent/mcp.json") })
                   : t(emptyKey)}
               </ConfigEmptyState>
             )}
@@ -1182,7 +1179,7 @@ export function McpConfigView({
               const detail = mcpFileProblemDetail(problem, file.realPath);
               return (
                 <>
-                  <code className="mcp-config-chip">{displayPath(file.path)}</code>{" "}
+                  <code className="mcp-config-chip">{displayMcpPath(file.path)}</code>{" "}
                   {t(`mcp.fileProblem.${problem.reason}`)}
                   {detail && <> <code className="mcp-config-chip">{detail}</code></>}
                 </>
@@ -1234,7 +1231,7 @@ function McpAddedNoticeView({
 }) {
   const { t } = useI18n();
   const name = revealHiddenCharacters(added.name);
-  const path = added.scope === "project" && cwd ? revealHiddenCharacters(displayPathWithin(added.path, cwd)) : displayPath(added.path);
+  const path = added.scope === "project" && cwd ? revealHiddenCharacters(displayPathWithin(added.path, cwd)) : displayMcpPath(added.path);
   const status = server.status;
   const asksSignIn = !testing && status?.origin === "test" && status.state === "needs-auth" && server.usesOAuth;
   const signingIn = signIn?.starting === true || mcpSignInActive(signIn);
@@ -1250,7 +1247,7 @@ function McpAddedNoticeView({
         ? t("mcp.add.added", { name, path })
         : added.trustedFolder === cwd
           ? t("mcp.add.addedTrustedHere", { name, path })
-          : t("mcp.add.addedTrusted", { name, path, folder: displayPath(added.trustedFolder) })}
+          : t("mcp.add.addedTrusted", { name, path, folder: displayMcpPath(added.trustedFolder) })}
       {testing && <> {t("mcp.add.testing")}</>}
       {asksSignIn && <> {t("mcp.add.needsSignIn")}</>}
     </ConfigNotice>
@@ -1405,21 +1402,6 @@ function McpNameList({ names }: { names: readonly string[] }) {
   );
 }
 
-/** The sentence under a server's state: why it does or does not connect. */
-function McpStateDetail({ server, state }: { server: McpServerInfo; state: ReturnType<typeof mcpServerRowState> }) {
-  const { t } = useI18n();
-  if (state === "invalid") {
-    return (
-      <span className="mcp-config-line is-warning">
-        {t("mcp.server.invalid")} <code className="mcp-config-chip">{revealHiddenCharacters(server.invalidError ?? "")}</code>
-      </span>
-    );
-  }
-  // None for web-password: the PI_WEB_PASSWORD line, which every state shows, says it.
-  const key = mcpRowStateDetailKey(state);
-  return key ? <span className="mcp-config-line">{t(key)}</span> : null;
-}
-
 function McpServerDetail({
   server,
   context,
@@ -1427,6 +1409,8 @@ function McpServerDetail({
   toolSearchDisabled,
   autoEnable,
   block,
+  blockNoticeId,
+  uncheckedSaid,
   inProject,
   inProjectBlock,
   savedWhileOff,
@@ -1456,6 +1440,10 @@ function McpServerDetail({
   autoEnable: McpAutoEnableCodemode;
   /** Why this server cannot be changed here. */
   block: McpWriteBlock | undefined;
+  /** The notice above the list that already says `block`, so the pane does not say it again. */
+  blockNoticeId: string | undefined;
+  /** The MCP-off notice already says the entries are listed unchecked. */
+  uncheckedSaid: boolean;
   /** A global server's "This project" row (`mcpInProjectView()`), when it has one. */
   inProject: McpInProjectView | undefined;
   /** Why the project's file cannot be changed here. */
@@ -1490,8 +1478,10 @@ function McpServerDetail({
   const noteId = useId();
   const testBlockId = useId();
   const state = mcpServerRowState(server, context);
-  const tone = mcpRowStateTone(state);
   const target = mcpServerTarget(server);
+  // What a connected test listed goes under the Tools row's choice; a session lists nothing here.
+  const status = server.status;
+  const listed = status?.origin === "test" && status.state === "connected" && status.toolCount > 0 ? status : undefined;
   // A refused entry never connects, so nothing in it runs or is sent.
   const connects = server.invalidError === undefined;
   const http = server.transport === "http" || (server.transport === undefined && server.url !== undefined);
@@ -1507,8 +1497,9 @@ function McpServerDetail({
   const switchless = server.notAnObject === true;
   // The note under the controls: why they cannot be used, or, under -builtin:mcp, that a change is
   // written but no session connects its servers. Nothing when they simply work.
+  // A block the notice above the list already states is not repeated here; the controls point at that notice.
   const note = block
-    ? t(`mcp.reason.${block}`)
+    ? (blockNoticeId ? undefined : t(`mcp.reason.${block}`))
     : switchless
       ? t("mcp.reason.entry-not-object")
       : passwordKeepsOff
@@ -1516,6 +1507,9 @@ function McpServerDetail({
         : savedWhileOff
           ? t("mcp.write.savedWhileOff")
           : undefined;
+  const whyId = note ? noteId : block ? blockNoticeId : undefined;
+  // A test, sign-in or sign-out block that is the write block is said by that notice too.
+  const saidAbove = (reason: McpTestBlock | undefined) => reason !== undefined && reason === block && blockNoticeId !== undefined;
 
   return (
     <ConfigDetailStack>
@@ -1526,12 +1520,18 @@ function McpServerDetail({
             <ConfigDetailTitle>{name}</ConfigDetailTitle>
           </ConfigDetailHeaderInfo>
           <ConfigDetailActions>
-            <McpTestButton server={server} test={test} testBlock={testBlock} describedBy={testBlockId} onTest={onTest} />
+            <McpTestButton
+              server={server}
+              test={test}
+              testBlock={testBlock}
+              describedBy={saidAbove(testBlock) ? blockNoticeId! : testBlockId}
+              onTest={onTest}
+            />
             <ConfigButton
               variant="danger"
               size="small"
               disabled={controlsBusy || block !== undefined}
-              aria-describedby={block ? noteId : undefined}
+              aria-describedby={block ? whyId : undefined}
               onClick={() => onRemove(server)}
             >
               {busy === `remove:${key}` ? t("i18n.removing") : t("i18n.remove")}
@@ -1540,7 +1540,7 @@ function McpServerDetail({
               checked={server.enabled}
               disabled={controlsBusy || block !== undefined || switchless || passwordKeepsOff}
               loading={busy === `switch:${key}`}
-              describedBy={note ? noteId : undefined}
+              describedBy={whyId}
               label={t(server.enabled ? "mcp.server.switchOff" : "mcp.server.switchOn", { name })}
               onChange={(enabled) => onSwitch(server, enabled)}
             />
@@ -1555,36 +1555,32 @@ function McpServerDetail({
       )}
 
       <ConfigDetailGrid>
-        <ConfigDetailGridRow label={t("i18n.status")} tone="plain">
-          <span className="mcp-config-lines">
-            <span className={`mcp-config-state is-${tone}`}>{t(mcpRowStateLabelKey(state, server.status))}</span>
-            <McpStateDetail server={server} state={state} />
-            {server.webPasswordField && (
-              <span className="mcp-config-line is-warning">
-                {t("mcp.server.webPassword")} <McpFieldChips fields={[server.webPasswordField]} />
-              </span>
-            )}
-          </span>
-        </ConfigDetailGridRow>
-        <McpConnectionRows server={server} test={test} testBlock={testBlock} testBlockId={testBlockId} />
+        <McpStatusRow
+          server={server}
+          state={state}
+          test={test}
+          testBlock={testBlock}
+          testBlockSaid={saidAbove(testBlock)}
+          testBlockId={testBlockId}
+        />
         {server.description !== undefined && (
           <ConfigDetailGridRow label={t("mcp.detail.description")} tone="plain">
             {revealHiddenCharacters(server.description)}
           </ConfigDetailGridRow>
         )}
-        {server.transport && (
+        {/* The URL or Command label says the transport; it has a row of its own only without either. */}
+        {target !== undefined ? (
+          <ConfigDetailGridRow label={http ? t("mcp.detail.url") : t("mcp.detail.command")} tone="plain" mono className="mcp-config-code">
+            {target}
+          </ConfigDetailGridRow>
+        ) : server.transport && (
           <ConfigDetailGridRow label={t("mcp.detail.transport")}>
             {t(`mcp.transport.${server.transport}`)}
           </ConfigDetailGridRow>
         )}
-        {target !== undefined && (
-          <ConfigDetailGridRow label={http ? t("mcp.detail.url") : t("mcp.detail.command")} tone="plain" mono>
-            {target}
-          </ConfigDetailGridRow>
-        )}
         {/* Left out when not set: the server then runs in the session's folder, with no env or headers of its own. */}
         {stdio && server.cwd !== undefined && (
-          <ConfigDetailGridRow label={t("mcp.detail.cwd")} mono>{revealHiddenCharacters(server.cwd)}</ConfigDetailGridRow>
+          <ConfigDetailGridRow label={t("mcp.detail.cwd")} mono className="mcp-config-code">{revealHiddenCharacters(server.cwd)}</ConfigDetailGridRow>
         )}
         {stdio && server.envNames.length > 0 && (
           <ConfigDetailGridRow label={t("mcp.detail.env")}>
@@ -1627,6 +1623,8 @@ function McpServerDetail({
             run={signIn}
             block={signInBlock}
             signOutBlock={signOutBlock}
+            blockSaidBy={saidAbove(signInBlock) ? blockNoticeId : undefined}
+            signOutBlockSaidBy={saidAbove(signOutBlock) ? blockNoticeId : undefined}
             controlsBusy={controlsBusy}
             signingOut={busy === `sign-out:${key}`}
             onSignIn={onSignIn}
@@ -1635,36 +1633,41 @@ function McpServerDetail({
             onCancel={onSignInCancel}
           />
         )}
-        {server.exposure && (
+        {(server.exposure || listed) && (
           <ConfigDetailGridRow label={t("mcp.detail.exposure")} tone="plain">
             <span className="mcp-config-lines">
-              <span className="mcp-exposure-choice">
-                <select
-                  className="mcp-add-input mcp-exposure-select"
-                  aria-label={t("mcp.exposure.label", { name })}
-                  aria-describedby={[exposureId, block ? noteId : null].filter(Boolean).join(" ")}
-                  value={server.exposure}
-                  disabled={controlsBusy || block !== undefined}
-                  onChange={(event) => {
-                    const exposure = event.target.value as McpExposure;
-                    if (exposure !== server.exposure) onExposureChange(server, exposure);
-                  }}
-                >
-                  {MCP_EXPOSURE_OPTIONS.map((exposure) => (
-                    <option key={exposure} value={exposure}>
-                      {exposure === "codemode"
-                        ? t("mcp.exposure.optionDefault", { label: t(MCP_EXPOSURE_SHORT_KEYS[exposure]) })
-                        : t(MCP_EXPOSURE_SHORT_KEYS[exposure])}
-                    </option>
-                  ))}
-                </select>
-                {busy === `exposure:${key}` && <span role="status" className="mcp-config-line is-dim">{t("i18n.saving")}</span>}
-              </span>
-              <span id={exposureId} className="mcp-config-line">{t(MCP_EXPOSURE_KEYS[server.exposure])}</span>
-              {server.toolExposureCount !== undefined && (
-                <span className="mcp-config-line is-dim">{t("mcp.exposure.toolOverrides", { count: server.toolExposureCount })}</span>
+              {server.exposure && (
+                <>
+                  <span className="mcp-exposure-choice">
+                    <select
+                      className="mcp-add-input mcp-exposure-select"
+                      aria-label={t("mcp.exposure.label", { name })}
+                      aria-describedby={[exposureId, block ? whyId : null].filter(Boolean).join(" ")}
+                      value={server.exposure}
+                      disabled={controlsBusy || block !== undefined}
+                      onChange={(event) => {
+                        const exposure = event.target.value as McpExposure;
+                        if (exposure !== server.exposure) onExposureChange(server, exposure);
+                      }}
+                    >
+                      {MCP_EXPOSURE_OPTIONS.map((exposure) => (
+                        <option key={exposure} value={exposure}>
+                          {exposure === "codemode"
+                            ? t("mcp.exposure.optionDefault", { label: t(MCP_EXPOSURE_SHORT_KEYS[exposure]) })
+                            : t(MCP_EXPOSURE_SHORT_KEYS[exposure])}
+                        </option>
+                      ))}
+                    </select>
+                    {busy === `exposure:${key}` && <span role="status" className="mcp-config-line is-dim">{t("i18n.saving")}</span>}
+                  </span>
+                  <span id={exposureId} className="mcp-config-line">{t(MCP_EXPOSURE_KEYS[server.exposure])}</span>
+                  {server.toolExposureCount !== undefined && (
+                    <span className="mcp-config-line is-dim">{t("mcp.exposure.toolOverrides", { count: server.toolExposureCount })}</span>
+                  )}
+                  {reachNotice && <span className="mcp-config-line is-warning">{noticeText(reachNotice, t)}</span>}
+                </>
               )}
-              {reachNotice && <span className="mcp-config-line is-warning">{noticeText(reachNotice, t)}</span>}
+              {listed && <McpTestToolList status={listed} serverExposure={server.exposure} />}
             </span>
           </ConfigDetailGridRow>
         )}
@@ -1686,7 +1689,7 @@ function McpServerDetail({
                     <ConfigButton
                       size="small"
                       disabled={controlsBusy || inProjectBlock !== undefined || passwordKeepsOff}
-                      aria-describedby={[inProjectNoteId, inProjectBlock || passwordKeepsOff ? noteId : null].filter(Boolean).join(" ")}
+                      aria-describedby={[inProjectNoteId, inProjectBlock || passwordKeepsOff ? whyId : null].filter(Boolean).join(" ")}
                       onClick={() => onSwitchInProject(server, !server.enabled)}
                     >
                       {busy === `in-project:${key}`
@@ -1700,8 +1703,8 @@ function McpServerDetail({
             </span>
           </ConfigDetailGridRow>
         )}
-        <ConfigDetailGridRow label={t("mcp.detail.file")} tone="dim" mono>
-          {displayPath(server.sourcePath)}
+        <ConfigDetailGridRow label={t("mcp.detail.file")} tone="dim" mono className="mcp-config-code">
+          {displayMcpPath(server.sourcePath)}
         </ConfigDetailGridRow>
       </ConfigDetailGrid>
 
@@ -1709,7 +1712,7 @@ function McpServerDetail({
         {mcpServerHasHiddenCharacters(server) && (
           <p className="mcp-config-line is-warning">{t("mcp.server.hiddenCharacters")}</p>
         )}
-        {!server.validated && <p className="mcp-config-line is-warning">{t("mcp.server.unchecked")}</p>}
+        {!server.validated && !uncheckedSaid && <p className="mcp-config-line is-warning">{t("mcp.server.unchecked")}</p>}
         {server.replacesGlobal && <p className="mcp-config-line is-warning">{t("mcp.server.replacesGlobal")}</p>}
         {server.override && <p className="mcp-config-line">{noticeText(mcpOverrideNotice(server.override.keys), t)}</p>}
         {server.shadowedByProject && state !== "replaced" && (
@@ -1756,21 +1759,47 @@ function McpStatusOutput({ error, stderr }: { error?: string; stderr?: string })
   );
 }
 
-/** The last known status: a test's or an open session's. */
-function McpStatusLines({ status }: { status: McpServerStatus }) {
-  return status.origin === "session" ? <McpSessionStatusLines status={status} /> : <McpTestStatusLines status={status} />;
+/**
+ * The last known status: a test's or an open session's. `showState` adds the
+ * status's own state word, needed only when the entry's state came from
+ * elsewhere (a switched-off entry that was tested, a connection a session
+ * closed since).
+ */
+function McpStatusLines({ status, showState, entryCwd }: { status: McpServerStatus; showState: boolean; entryCwd: string | undefined }) {
+  return status.origin === "session"
+    ? <McpSessionStatusLines status={status} showState={showState} />
+    : <McpTestStatusLines status={status} showState={showState} entryCwd={entryCwd} />;
 }
 
-/** What the last test found: its state with when and how long, the error and stderr, and what the server said about itself. */
-function McpTestStatusLines({ status }: { status: McpServerStatus & { origin: "test" } }) {
+/** A status's state word, before its summary. */
+function McpStatusStateWord({ view }: { view: { key: string; tone: McpStateTone } }) {
+  const { t } = useI18n();
+  return <><span className={`mcp-config-state is-${view.tone}`}>{t(view.key)}</span>{" "}</>;
+}
+
+/**
+ * What the last test found: when and how long, the error and stderr, and what
+ * the server said about itself; that it offers resources when it does, and
+ * the folder a stdio server ran in unless the Working directory row names
+ * that very folder.
+ */
+function McpTestStatusLines({
+  status,
+  showState,
+  entryCwd,
+}: {
+  status: McpServerStatus & { origin: "test" };
+  showState: boolean;
+  /** The entry's own `cwd`, as written. */
+  entryCwd: string | undefined;
+}) {
   const { t, locale } = useI18n();
-  const view = mcpTestStateView(status);
   const time = mcpStatusTimeText(status.testedAt, locale);
   const info = status.serverInfo;
   return (
     <>
       <span className="mcp-config-line">
-        <span className={`mcp-config-state is-${view.tone}`}>{t(view.key)}</span>{" "}
+        {showState && <McpStatusStateWord view={mcpTestStateView(status)} />}
         {t(mcpTestSummaryKey(status), { count: status.toolCount, seconds: mcpSeconds(status.durationMs), time })}
       </span>
       <McpStatusOutput error={status.error} stderr={status.stderr} />
@@ -1779,12 +1808,10 @@ function McpTestStatusLines({ status }: { status: McpServerStatus & { origin: "t
           {t("mcp.test.serverInfo", { name: revealHiddenCharacters(info.title ?? info.name), version: revealHiddenCharacters(info.version) })}
         </span>
       )}
-      {status.resources !== undefined && (
-        <span className="mcp-config-line is-dim">
-          {t("mcp.test.resources", { resources: status.resources, templates: status.resourceTemplates ?? 0 })}
-        </span>
+      {status.resources && <span className="mcp-config-line is-dim">{t("mcp.test.resources")}</span>}
+      {status.cwd !== undefined && status.cwd !== entryCwd && (
+        <span className="mcp-config-line is-dim">{t("mcp.test.ranIn", { path: displayMcpPath(status.cwd) })}</span>
       )}
-      {status.cwd !== undefined && <span className="mcp-config-line is-dim">{t("mcp.test.ranIn", { path: displayPath(status.cwd) })}</span>}
       {status.queuedMs !== undefined && status.queuedMs >= 500 && (
         <span className="mcp-config-line is-dim">{t("mcp.test.queued", { seconds: mcpSeconds(status.queuedMs) })}</span>
       )}
@@ -1798,20 +1825,19 @@ function McpTestStatusLines({ status }: { status: McpServerStatus & { origin: "t
  * why where it says: the error and stderr, or the extension that holds the
  * name. A connection the session has closed since says when it closed.
  */
-function McpSessionStatusLines({ status }: { status: McpSessionStatus }) {
+function McpSessionStatusLines({ status, showState }: { status: McpSessionStatus; showState: boolean }) {
   const { t, locale } = useI18n();
-  const view = mcpSessionStateView(status);
   const time = mcpStatusTimeText(status.updatedAt, locale);
   const closedTime = status.closedAt === undefined ? undefined : mcpStatusTimeText(status.closedAt, locale);
   return (
     <>
       <span className="mcp-config-line">
-        <span className={`mcp-config-state is-${view.tone}`}>{t(view.key)}</span>{" "}
-        {t(mcpSessionSummaryKey(status), { path: displayPath(status.cwd), time, ...(closedTime === undefined ? {} : { closedTime }) })}
+        {showState && <McpStatusStateWord view={mcpSessionStateView(status)} />}
+        {t(mcpSessionSummaryKey(status), { path: displayMcpPath(status.cwd), time, ...(closedTime === undefined ? {} : { closedTime }) })}
       </span>
       {status.conflict !== undefined && (
         <span className="mcp-config-line is-error">
-          {t("mcp.session.conflictOwner")} <code className="mcp-config-chip">{displayPath(status.conflict)}</code>
+          {t("mcp.session.conflictOwner")} <code className="mcp-config-chip">{displayMcpPath(status.conflict)}</code>
         </span>
       )}
       <McpStatusOutput error={status.error} stderr={status.stderr} />
@@ -1848,7 +1874,7 @@ function McpTestToolList({ status, serverExposure }: { status: McpServerStatus &
  * Test, in the detail header: one connection through `POST /api/mcp/test`. It
  * writes no file, so a change on its way does not hold it; disabled while its
  * test runs, or where the route would refuse it, pointing at that reason in
- * the Connection row.
+ * the Status row.
  */
 function McpTestButton({
   server,
@@ -1860,7 +1886,7 @@ function McpTestButton({
   server: McpServerInfo;
   test: McpTestRun | undefined;
   testBlock: McpTestBlock | undefined;
-  /** The id of the Connection row's line that says why Test cannot be used. */
+  /** The id of the line that says why Test cannot be used: the Status row's, or the notice above the list. */
   describedBy: string;
   onTest: (server: McpServerInfo) => void;
 }) {
@@ -1889,42 +1915,74 @@ function McpTestButton({
   );
 }
 
-/** The Connection row: the last status, why Test cannot be used, and what the last test request did; then the tools a test listed. */
-function McpConnectionRows({
+/**
+ * The Status row: the entry's state, why a refused entry is refused, then
+ * what the last test or open session saw, what to do about it where the label
+ * does not say (`mcpRowStateDetailKey()`), why Test cannot be used, and what
+ * the last test request did. The status's own state word is left out when
+ * that status is what gave the entry its state, which the label has just
+ * said. Test points at the line saying why it cannot be used: the refusal's
+ * own line for a refused entry or one that references PI_WEB_PASSWORD, which
+ * would otherwise be said twice.
+ */
+function McpStatusRow({
   server,
+  state,
   test,
   testBlock,
+  testBlockSaid,
   testBlockId,
 }: {
   server: McpServerInfo;
+  state: McpServerRowState;
   test: McpTestRun | undefined;
   testBlock: McpTestBlock | undefined;
+  /** A notice above the list already says why Test cannot be used, and Test points at it. */
+  testBlockSaid: boolean;
   testBlockId: string;
 }) {
   const { t } = useI18n();
   const status = server.status;
+  const stateDetail = mcpRowStateDetailKey(state);
+  // The refusal's own line, when it already says why Test cannot be used.
+  const blockSaidBy = testBlock === "invalid" && state === "invalid"
+    ? "state"
+    : testBlock === "web-password" && server.webPasswordField !== undefined
+      ? "password"
+      : undefined;
   return (
-    <>
-      <ConfigDetailGridRow label={t("mcp.detail.connection")} tone="plain">
-        <span className="mcp-config-lines">
-          {status ? <McpStatusLines status={status} /> : <span className="mcp-config-line">{t("mcp.test.never")}</span>}
-          {test?.queueTimedOut && <span role="alert" className="mcp-config-line is-error">{t("mcp.test.queueTimedOut")}</span>}
-          {test?.error && (
-            <span role="alert" className="mcp-config-line is-error">
-              {t("mcp.test.requestFailed")} {testFailureText(test.error, t)}
-            </span>
-          )}
-          {testBlock && <span id={testBlockId} className="mcp-config-line is-dim">{t(MCP_TEST_BLOCK_KEYS[testBlock])}</span>}
-          {/* Its own line, so no locale has to join two sentences with a space. */}
-          {!testBlock && server.commandFields.length > 0 && <span className="mcp-config-line is-dim">{t(MCP_TEST_SERIAL_KEY)}</span>}
-        </span>
-      </ConfigDetailGridRow>
-      {status?.origin === "test" && status.state === "connected" && status.toolCount > 0 && (
-        <ConfigDetailGridRow label={t("mcp.detail.listedTools")} tone="plain">
-          <McpTestToolList status={status} serverExposure={server.exposure} />
-        </ConfigDetailGridRow>
-      )}
-    </>
+    <ConfigDetailGridRow label={t("i18n.status")} tone="plain">
+      <span className="mcp-config-lines">
+        <span className={`mcp-config-state is-${mcpRowStateTone(state)}`}>{t(mcpRowStateLabelKey(state, status))}</span>
+        {state === "invalid" && (
+          <span id={blockSaidBy === "state" ? testBlockId : undefined} className="mcp-config-line is-warning">
+            {t("mcp.server.invalid")} <code className="mcp-config-chip">{revealHiddenCharacters(server.invalidError ?? "")}</code>
+          </span>
+        )}
+        {/* Whatever the state: it is also why a web-password entry's state has no sentence of its own. */}
+        {server.webPasswordField && (
+          <span id={blockSaidBy === "password" ? testBlockId : undefined} className="mcp-config-line is-warning">
+            {t("mcp.server.webPassword")} <McpFieldChips fields={[server.webPasswordField]} />
+          </span>
+        )}
+        {status
+          ? <McpStatusLines status={status} showState={mcpStatusRowState(status) !== state} entryCwd={server.cwd} />
+          : !testBlock && <span className="mcp-config-line is-dim">{t("mcp.test.never")}</span>}
+        {/* After the status lines: what to expect or do about what they report. */}
+        {stateDetail && <span className="mcp-config-line">{t(stateDetail)}</span>}
+        {test?.queueTimedOut && <span role="alert" className="mcp-config-line is-error">{t("mcp.test.queueTimedOut")}</span>}
+        {test?.error && (
+          <span role="alert" className="mcp-config-line is-error">
+            {t("mcp.test.requestFailed")} {testFailureText(test.error, t)}
+          </span>
+        )}
+        {testBlock && !blockSaidBy && !testBlockSaid && (
+          <span id={testBlockId} className="mcp-config-line is-dim">{t(MCP_TEST_BLOCK_KEYS[testBlock])}</span>
+        )}
+        {/* Its own line, so no locale has to join two sentences with a space. */}
+        {!testBlock && server.commandFields.length > 0 && <span className="mcp-config-line is-dim">{t(MCP_TEST_SERIAL_KEY)}</span>}
+      </span>
+    </ConfigDetailGridRow>
   );
 }
 

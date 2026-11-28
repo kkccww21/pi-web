@@ -84,11 +84,13 @@
   cursor: pointer;
 }
 
-.session-tree button:focus {
+.session-tree button:focus,
+.session-tree a.session-tree-main:focus {
   outline: none;
 }
 
-.session-tree button:focus-visible {
+.session-tree button:focus-visible,
+.session-tree a.session-tree-main:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: -2px;
 }
@@ -172,6 +174,10 @@
   background: #0891b2;
 }
 
+.session-tree-pinned-dot.is-awaiting {
+  background: #d97706;
+}
+
 /* Session row: title, branch, time; actions take the time's place on
    hover. Hover and selection are a rounded box inset from the sidebar's
    edges, never a full-width band. The title starts in the text column,
@@ -237,6 +243,14 @@
   height: 100%;
   padding: 0;
   text-align: left;
+}
+
+/* A saved session's main control is a link (middle-click, Ctrl/Cmd-click open
+   it in a new tab): it looks exactly like the button it replaced. */
+a.session-tree-main {
+  color: inherit;
+  text-decoration: none;
+  cursor: pointer;
 }
 
 .session-tree-unread {
@@ -464,8 +478,9 @@
   white-space: nowrap;
 }
 
-.session-tree .session-tree-confirm-delete,
-.session-tree .session-tree-confirm-cancel {
+/* Also the Agents switcher's side-chat Delete (AgentSessionPanel), outside the tree. */
+.session-tree-confirm-delete,
+.session-tree-confirm-cancel {
   display: flex;
   flex: none;
   align-items: center;
@@ -476,23 +491,24 @@
   border-radius: 6px;
   font-size: 12px;
   white-space: nowrap;
+  cursor: pointer;
 }
 
-.session-tree .session-tree-confirm-delete {
+.session-tree-confirm-delete {
   border: 1px solid #ef4444;
   background: #ef4444;
   color: #fff;
   font-weight: 600;
 }
 
-.session-tree .session-tree-confirm-cancel {
+.session-tree-confirm-cancel {
   border: 1px solid var(--border);
   background: var(--bg);
   color: var(--text-muted);
   font-weight: 500;
 }
 
-.session-tree .session-tree-confirm-cancel:hover {
+.session-tree-confirm-cancel:hover {
   background: var(--bg-hover);
 }
 
@@ -530,9 +546,9 @@
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.18);
 }
 
-/* While a group is dragged: its block dimmed in place, the drop line on the
-   edge between two groups (mid-spacer next to the pinned section or the
-   footer), and a ghost with the project's name next to the pointer, placed
+/* While a group is dragged: its block dimmed in place, the drop line in the
+   middle of the spacer it marks (between two groups, next to the pinned
+   section or the footer), and a ghost with the project's name next to the pointer, placed
    clear of the line (hooks/useGroupDrag.ts). */
 .session-tree-drag-source {
   position: absolute;
@@ -644,6 +660,7 @@
 }
 
 .session-tree-summary-running,
+.session-tree-summary-awaiting,
 .session-tree-summary-unread {
   display: inline-flex;
   align-items: center;
@@ -660,6 +677,10 @@
   height: 6px;
   border-radius: 50%;
   background: #0891b2;
+}
+
+.session-tree-summary-dot.is-awaiting {
+  background: #d97706;
 }
 
 .session-tree-group-actions {
@@ -734,6 +755,20 @@
   font-size: 11px;
 }
 
+/* "No sessions yet" and an unpinned group's "Pin to keep" side by side. */
+.session-tree-group-empty-label {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.session-tree-group-empty .session-tree-more-toggle {
+  flex: none;
+  margin-left: 14px;
+}
+
 /* "Show more · N" and, once more is shown, "Show less" side by side. A lone
    button takes the whole row; on a narrow sidebar "show more" gives way so
    "Show less" is never clipped. */
@@ -800,37 +835,20 @@
   flex: none;
 }
 
-/* Archive view: one header per project above its archived sessions, a
-   project's name as the main tree's headers show it, in the text column (it
-   folds nothing, so no chevron). As tall as a group's header, but no spacer
-   row parts the projects, so the name sits at the bottom of its row, near
-   its own sessions, at any height (a phone's 44px too). */
-.session-tree-archive-group {
-  align-items: flex-end;
-  gap: 5px;
-  padding: 0 8px 3px calc(var(--session-tree-inset-left) + 20px);
-  color: var(--text-muted);
-  font-size: 12px;
-  white-space: nowrap;
-}
-
-.session-tree-archive-group-name {
-  min-width: 0;
-  overflow: hidden;
-  font-weight: 600;
-  text-overflow: ellipsis;
-}
-
+/* Archive view: one header per project above its archived sessions, a main
+   group's header (chevron, name, ⋯ on hover) that folds its rows, with the
+   count after the name in the meta color, shown folded or not. */
 .session-tree-archive-group-count {
   flex: none;
+  margin-left: 2px;
   color: var(--text-dim);
+  font-weight: 400;
 }
 
 /* Phone layout: 44px rows, a step larger type for titles and project names,
    ⋯ and the group buttons always shown, no archive quick button. */
 .session-tree.is-mobile .session-tree-title,
-.session-tree.is-mobile .session-tree-group-toggle,
-.session-tree.is-mobile .session-tree-archive-group {
+.session-tree.is-mobile .session-tree-group-toggle {
   font-size: 13px;
 }
 
@@ -932,16 +950,27 @@
   display: flex;
   flex: none;
   align-items: stretch;
-  height: 36px;
+  height: var(--top-bar-height);
   box-sizing: border-box;
   border-bottom: 1px solid var(--border);
 }
 
-/* The tablist itself holds only the two tabs (ARIA allows nothing else in it). */
+/* The tablist itself holds only the two tabs (ARIA allows nothing else in it).
+   It takes the row's free space, shared by the two tabs as equal cells, so
+   no empty cell is left between the last tab and New. */
 .sidebar-tabs-list {
   display: flex;
-  flex: none;
+  flex: 1 0 auto;
   align-items: stretch;
+}
+
+.sidebar-tabs-list .sidebar-tab {
+  flex: 1 0 0;
+  min-width: max-content;
+}
+
+.sidebar-tabs-list + .sidebar-header-spacer {
+  display: none;
 }
 
 /* The chat bar's cells: a 2px line on top that takes the accent when the
@@ -971,15 +1000,22 @@
   border-right: 1px solid var(--border);
 }
 
-/* New closes its own left side in both layouts, so New and the search read
-   as two cells, as the chat bar's right-end cell does: the brand before it
-   is no cell, and in the tabs layout the spacer leaves a gap after the last
-   tab at most widths. Its -1px margin lays that line over the last tab's
-   right one where the spacer has collapsed, and keeps New's footprint (and
-   so the fit levels) what it was without the line. */
+/* After the brand, New closes its own left side, so New and the search read
+   as two cells, as the chat bar's right-end cell does: the brand is no
+   cell. Its -1px margin keeps New's footprint (and so the fit levels) what
+   it is without the line. */
 .sidebar-new-button {
   margin-left: -1px;
   border-left: 1px solid var(--border);
+}
+
+/* In the tabs layout the tabs fill the row up to New, and the last tab's
+   right line is New's left side. A second line laid over it does not stay
+   on it: at a page zoom other than 100% the two snap to different device
+   pixels, and the line reads thicker than the others. */
+.sidebar-tabs-list ~ .sidebar-new-button {
+  margin-left: 0;
+  border-left: 0;
 }
 
 .sidebar-tab-icon {
@@ -1023,8 +1059,9 @@
    the versions in the accent for a few seconds. Never cut: New's label
    gives way first, and on a row too narrow for the versions they take the
    sidebar's meta size (data-fit 2, which only they reach: "Pi Web" fits
-   beside the two cells at the sidebar's 180px minimum, and at 11px so do
-   the versions with a digit to spare). */
+   beside the three cells at the sidebar's 180px minimum; at 11px the
+   versions need 212px, and narrower they push Sort by date past the edge
+   for the few seconds they show). */
 .sidebar-brand {
   flex: none;
   align-self: center;
@@ -1068,8 +1105,14 @@
 }
 
 .sidebar-search-toggle {
-  width: 36px;
+  width: var(--top-bar-height);
   padding: 0;
+}
+
+/* Sort by date: a cell after the search, as wide, parted from it by a line;
+   pressed (the recent list shown), it takes the chosen cell's look. */
+.sidebar-list-mode-toggle {
+  border-left: 1px solid var(--border);
 }
 
 .sidebar-new-button:disabled {
@@ -1083,7 +1126,7 @@
    label is still each one's name. */
 .sidebar-header[data-fit="1"] .sidebar-new-button,
 .sidebar-header[data-fit="2"] .sidebar-new-button {
-  width: 36px;
+  width: var(--top-bar-height);
   padding: 0;
 }
 
@@ -1110,6 +1153,7 @@
 .sidebar-search-toggle:focus-visible,
 .sidebar-tab:focus-visible,
 .sidebar-archive-back:focus-visible,
+.sidebar-archive-menu-button:focus-visible,
 .sidebar-tool-button:focus-visible,
 .sidebar-files-section-toggle:focus-visible {
   outline: 2px solid var(--accent);
@@ -1419,6 +1463,28 @@
 .sidebar-archive-count {
   color: var(--text-dim);
   font-weight: 400;
+}
+
+/* The archive's ⋯ at the bar's right end: fold, Restore all, Delete…. */
+.sidebar-archive-menu-button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  margin-left: auto;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-dim);
+  cursor: pointer;
+}
+
+.sidebar-archive-menu-button:hover,
+.sidebar-archive-menu-button.is-active {
+  background: var(--bg-hover);
+  color: var(--text);
 }
 
 .sidebar-icon-back {

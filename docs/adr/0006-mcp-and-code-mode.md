@@ -70,7 +70,11 @@ extension that registers `/mcp`, `codemode`, or `tool_search` all behave as in
 the CLI. Chat-only sessions do not load them. Subagent profiles can now select
 `codemode: inherit | on | off` (missing means `off`): they load only the Code mode factory, retain their
 profile tool allow-list, and save the resolved choice in their resource snapshot.
-They still do not load the normal session's MCP host or tool-search.
+Profiles can also select `mcp: on | off` (missing means `off`): the child then
+loads `tool-search` and `mcp` with an MCP host of its own, so it connects the
+servers in `mcp.json` under the same trust rules. A child whose built-in tools are
+read-only blocks MCP tools without `readOnlyHint`, and an allowlist admits only
+pi's MCP tools and the ones the profile selected.
 
 ### Pi Web decides which MCP servers a session connects
 
@@ -95,7 +99,9 @@ registers the servers it wants through the public `pi.registerMcpServer()` /
   run has an abort signal: Stop ends the wait and rejects the message unsent,
   which returns it to the composer. A server that outlasts one full wait is
   not waited for again, and a failed server whose entry is unchanged is not
-  retried; only the extension's own reconnects change its state. A change
+  retried by a prompt; only the extension's own reconnects change its state,
+  and a Test of that entry in Settings that connects, after which a session
+  holding it as failed registers it again. A change
   therefore reaches every open session on its next message, including changes
   made outside Pi Web (`pi mcp add`, a manual edit, `git pull`), and there is
   no Reload button. A sign-in made elsewhere needs no re-registration: at the
@@ -400,8 +406,9 @@ restores the branch's tool set from its transcript.
 - **P3.** Registry search, resolving `github.com/mcp` by-name links, editing an
   existing entry, TOML and YAML paste, per-tool exposure, the same
   fresh-folder fix for Plugins and Skills.
-- **P4.** Per-session switches, MCP for subagents, and dropping the internals
-  adapter once upstream exports what it needs.
+- **P4.** Per-session switches, MCP for subagents (`mcp: on` is in place;
+  `inherit` and choosing servers per profile are not), and dropping the
+  internals adapter once upstream exports what it needs.
 
 ## Consequences
 

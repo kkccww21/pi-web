@@ -4,6 +4,7 @@ import {
   readGlobalSettings,
   updateGlobalSettings,
 } from "./global-settings-file";
+import { SETTINGS_BUILTIN_TOOLS } from "./tool-presets";
 
 const DEFAULT_TOOLS = ["read", "bash", "edit", "write"];
 const SHELL_TOOLS = new Set(["bash", "powershell"]);
@@ -38,11 +39,8 @@ export function resolveShellTools(
   return replaceShellTool(toolNames, isPowerShellToolEnabled(defaultTools, platform));
 }
 
-export function getPowerShellSettingsPath(agentDir?: string): string {
-  return getGlobalSettingsPath(agentDir);
-}
-
-function isToolModifier(entry: string): boolean {
+/** A `+name` / `-name` entry of `defaultTools`, which adjusts the defaults instead of replacing them. */
+export function isToolModifier(entry: string): boolean {
   return entry.startsWith("+") || entry.startsWith("-");
 }
 
@@ -73,7 +71,7 @@ function configuredTools(settings: Record<string, unknown>): string[] | undefine
 }
 
 export async function readPowerShellToolEnabled(
-  settingsPath = getPowerShellSettingsPath(),
+  settingsPath = getGlobalSettingsPath(),
   platform: NodeJS.Platform = process.platform,
 ): Promise<boolean> {
   return readGlobalSettings(settingsPath, (settings) => isPowerShellToolEnabled(configuredTools(settings), platform));
@@ -81,7 +79,7 @@ export async function readPowerShellToolEnabled(
 
 export async function writePowerShellToolEnabled(
   enabled: boolean,
-  settingsPath = getPowerShellSettingsPath(),
+  settingsPath = getGlobalSettingsPath(),
   platform: NodeJS.Platform = process.platform,
 ): Promise<boolean> {
   if (platform !== "win32") throw new Error("PowerShell tool settings are only available on Windows");
@@ -95,4 +93,57 @@ export async function writePowerShellToolEnabled(
     settings.defaultTools = nextTools;
   });
   return enabled;
+}
+
+/** The built-in tools a global `defaultTools` list starts sessions with. */
+export function builtinToolsOf(
+  entries: readonly string[] | undefined,
+  platform: NodeJS.Platform = process.platform,
+): string[] {
+  const tools = entries === undefined ? DEFAULT_TOOLS : resolveDefaultToolEntries(entries);
+  const shells = platform === "win32" ? [...SHELL_TOOLS] : ["bash"];
+  return SETTINGS_BUILTIN_TOOLS.filter((name) => (name === "bash" ? shells : [name]).some((tool) => tools.includes(tool)));
+}
+
+/**
+ * The entries that start sessions with exactly `selected` of the built-in tools, every
+ * other entry kept. Beside another plain name the built-ins are plain names too; else they
+ * are `-name` / `+name` against pi's defaults, so pi's defaults alone remove the key.
+ * On Windows the shell stays PowerShell while the PowerShell switch is on.
+ */
+export function withBuiltinTools(
+  entries: readonly string[] | undefined,
+  selected: readonly string[],
+  platform: NodeJS.Platform = process.platform,
+): string[] | undefined {
+  const shell = isPowerShellToolEnabled(entries && resolveDefaultToolEntries(entries), platform) ? "powershell" : "bash";
+  const managed = platform === "win32" ? [...SETTINGS_BUILTIN_TOOLS, "powershell"] : SETTINGS_BUILTIN_TOOLS;
+  const kept = (entries ?? []).filter((entry) => !managed.includes(isToolModifier(entry) ? entry.slice(1) : entry));
+  const wanted = SETTINGS_BUILTIN_TOOLS.filter((name) => selected.includes(name)).map((name) => name === "bash" ? shell : name);
+  if (kept.some((entry) => !isToolModifier(entry))) return [...wanted, ...kept];
+  const next = [
+    ...kept,
+    ...DEFAULT_TOOLS.filter((name) => !wanted.includes(name)).map((name) => `-${name}`),
+    ...wanted.filter((name) => !DEFAULT_TOOLS.includes(name)).map((name) => `+${name}`),
+  ];
+  return next.length > 0 ? next : undefined;
+}
+
+export async function readBuiltinTools(
+  settingsPath = getGlobalSettingsPath(),
+  platform: NodeJS.Platform = process.platform,
+): Promise<string[]> {
+  return readGlobalSettings(settingsPath, (settings) => builtinToolsOf(defaultToolEntries(settings), platform));
+}
+
+export async function writeBuiltinTools(
+  selected: readonly string[],
+  settingsPath = getGlobalSettingsPath(),
+  platform: NodeJS.Platform = process.platform,
+): Promise<void> {
+  await updateGlobalSettings(settingsPath, (settings) => {
+    const next = withBuiltinTools(defaultToolEntries(settings), selected, platform);
+    if (next === undefined) delete settings.defaultTools;
+    else settings.defaultTools = next;
+  });
 }

@@ -18,14 +18,15 @@ import { createPiWebMcpTransportFactory } from "./mcp-transport";
 import { loadPiSdkInternals, type PiSdkInternals, type PiSdkInternalsResult } from "./pi-sdk-internals";
 import { mayReadProjectConfigNow } from "./project-trust";
 import { PROJECT_SETTINGS_MAX_BYTES, readRegularFileText } from "./regular-file";
+import { errorMessage } from "./errors";
 
 // The built-in extensions the pi CLI prepends from a module the SDK does not
 // export (ADR 0006, "Loading"). Normal sessions load them under the CLI's
 // names, so `-builtin:<name>`, project overrides, `noExtensions`, and
 // replacement by a third-party extension that registers `/mcp`, `codemode`, or
-// `tool_search` behave as in the CLI. `llama.cpp` is not among them: it serves
-// a local model server, not a feature of the session. Chat-only and subagent
-// sessions load none of them.
+// `tool_search` behave as in the CLI. The llama.cpp provider also loads in
+// the runtimes used to list models. Chat-only sessions load
+// none of them; a subagent only what its profile turns on.
 
 export const MCP_DISABLE_VARIABLE = "PI_WEB_DISABLE_MCP";
 
@@ -41,10 +42,6 @@ export function isMcpDisabledByOperator(environment: NodeJS.ProcessEnv = process
   return value !== undefined && value !== "" && value !== "0" && value !== "false";
 }
 
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-
 // ---------------------------------------------------------------------------
 // Code mode sandbox self-test
 // ---------------------------------------------------------------------------
@@ -52,6 +49,10 @@ function errorMessage(error: unknown): string {
 const SELF_TEST_SCRIPT = "return 6 * 7";
 const SELF_TEST_OUTPUT = "42";
 const SELF_TEST_TIMEOUT_MS = 10_000;
+/** How often the self-test's deadline counts time. */
+const SELF_TEST_TICK_MS = 100;
+/** A failed self-test is run again by a session starting this long after it failed. */
+const SELF_TEST_RETRY_MS = 60_000;
 
 export interface CodemodeSelfTestOptions {
   timeoutMs?: number;
@@ -94,11 +95,25 @@ export async function runCodemodeSelfTest(options: CodemodeSelfTestOptions = {})
   const timeoutMs = options.timeoutMs ?? SELF_TEST_TIMEOUT_MS;
   const controller = new AbortController();
   let timer: NodeJS.Timeout | undefined;
+  // The deadline counts only time the event loop was free to deliver the sandbox's answer. The
+  // first session runs the self-test while the server does its heaviest work, and a synchronous
+  // stall there fires a plain timer before the poll phase hands over a reply the worker already
+  // sent (#1615); a late tick therefore counts as at most two ticks. A loop that keeps stalling
+  // still gives up after three times the limit.
+  const tickMs = Math.min(SELF_TEST_TICK_MS, timeoutMs);
+  const startedAt = Date.now();
   const timedOut = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => {
+    let counted = 0;
+    let last = startedAt;
+    timer = setInterval(() => {
+      const now = Date.now();
+      counted += Math.min(Math.max(now - last, 0), 2 * tickMs);
+      last = now;
+      if (counted < timeoutMs && now - startedAt < 3 * timeoutMs) return;
+      clearInterval(timer);
       controller.abort();
       reject(new Error(`the sandbox did not answer within ${timeoutMs} ms`));
-    }, timeoutMs);
+    }, tickMs);
     timer.unref?.();
   });
   try {
@@ -121,20 +136,49 @@ export async function runCodemodeSelfTest(options: CodemodeSelfTestOptions = {})
   } catch (error) {
     return { available: false, reason: errorMessage(error) };
   } finally {
-    clearTimeout(timer);
+    clearInterval(timer);
   }
 }
 
 // Hot reload re-evaluates this module; globalThis keeps one self-test per process.
-const CODEMODE_SANDBOX_KEY: symbol = Symbol.for("pi-web.codemodeSandbox");
+const CODEMODE_SANDBOX_KEY: symbol = Symbol.for("pi-web.codemodeSandboxCheck");
 
-/** The sandbox self-test, run once per server process on the first normal session. */
-export function checkCodemodeSandbox(): Promise<BuiltinFeatureStatus> {
-  const store = globalThis as Record<symbol, Promise<BuiltinFeatureStatus> | undefined>;
-  return store[CODEMODE_SANDBOX_KEY] ??= runCodemodeSelfTest().then((status) => {
-    if (!status.available) console.warn(`[pi-web] Code mode is off: ${status.reason}`);
-    return status;
-  });
+interface CodemodeSandboxCheck {
+  result: Promise<BuiltinFeatureStatus>;
+  /** Set once the test failed: a session starting from then on runs it again. */
+  retryAt?: number;
+  /** The failure this run retries, which Settings keeps showing until it settles. */
+  previous?: BuiltinFeatureStatus;
+  failure?: BuiltinFeatureStatus;
+}
+
+function sandboxStore(): Record<symbol, CodemodeSandboxCheck | undefined> {
+  return globalThis as Record<symbol, CodemodeSandboxCheck | undefined>;
+}
+
+/**
+ * The sandbox self-test, run on the first normal session of a server process. A pass is kept for
+ * the process; a failure only for `SELF_TEST_RETRY_MS`, so one bad moment never switches Code mode
+ * off until a restart, and a sandbox that keeps failing costs a session start at most once a minute.
+ */
+export function checkCodemodeSandbox(options: { now?: number; selfTest?: () => Promise<BuiltinFeatureStatus> } = {}): Promise<BuiltinFeatureStatus> {
+  const store = sandboxStore();
+  const current = store[CODEMODE_SANDBOX_KEY];
+  const now = options.now ?? Date.now();
+  if (current && (current.retryAt === undefined || now < current.retryAt)) return current.result;
+  const check: CodemodeSandboxCheck = {
+    previous: current?.failure,
+    result: (options.selfTest ?? runCodemodeSelfTest)().then((status) => {
+      if (!status.available) {
+        console.warn(`[pi-web] Code mode is off: ${status.reason}`);
+        check.failure = status;
+        check.retryAt = Date.now() + SELF_TEST_RETRY_MS;
+      }
+      return status;
+    }),
+  };
+  store[CODEMODE_SANDBOX_KEY] = check;
+  return check.result;
 }
 
 export type CodemodeSandboxPeek = { checked: false } | ({ checked: true } & BuiltinFeatureStatus);
@@ -145,15 +189,15 @@ const NOT_SETTLED: unique symbol = Symbol("not settled");
  * The self-test's result once it has settled, without ever starting it: the
  * first normal session runs it, and Settings only reports what it found. A
  * test still running, or not started since the server did, is `checked:
- * false`. A promise that has already settled wins the race against one
+ * false`, unless it retries a failure, which stays reported until it settles. A promise that has already settled wins the race against one
  * resolved now, because their reactions run in the order they were attached.
  */
 export async function peekCodemodeSandbox(): Promise<CodemodeSandboxPeek> {
-  const store = globalThis as Record<symbol, Promise<BuiltinFeatureStatus> | undefined>;
-  const pending = store[CODEMODE_SANDBOX_KEY];
-  if (!pending) return { checked: false };
-  const settled = await Promise.race([pending, Promise.resolve(NOT_SETTLED)]);
-  return settled === NOT_SETTLED ? { checked: false } : { checked: true, ...settled };
+  const check = sandboxStore()[CODEMODE_SANDBOX_KEY];
+  if (!check) return { checked: false };
+  const settled = await Promise.race([check.result, Promise.resolve(NOT_SETTLED)]);
+  if (settled !== NOT_SETTLED) return { checked: true, ...settled };
+  return check.previous ? { checked: true, ...check.previous } : { checked: false };
 }
 
 // ---------------------------------------------------------------------------
@@ -339,8 +383,53 @@ export async function readBuiltinExtensionSwitches(options: {
  */
 const unavailableExtension: ExtensionFactory = () => {};
 
-function builtin(name: string, factory: ExtensionFactory): InlineExtension {
+function builtin(name: BuiltinExtensionName, factory: ExtensionFactory): InlineExtension {
   return { name, factory, replaceable: true, builtin: true };
+}
+
+/**
+ * `tool-search`, `mcp`, and the host that decides which servers `mcp` connects, in the CLI's
+ * order. Servers whose tools only scripts reach register as `deferred` while
+ * `codemodeAvailable()` is false. `gate` wraps each built-in's factory.
+ */
+function createMcpBuiltins(
+  mcp: McpRuntimeResult,
+  options: {
+    agentDir: string;
+    codemodeAvailable: () => boolean;
+    mcpHost?: Pick<McpHostOptions, "idleMs" | "promptWaitMs">;
+    gate?: (name: BuiltinExtensionName, factory: ExtensionFactory) => ExtensionFactory;
+  },
+): PiWebBuiltinExtensions {
+  const gate = options.gate ?? ((_name, factory) => factory);
+  const mcpHost = mcp.available
+    ? new McpHost({
+        ...options.mcpHost,
+        agentDir: options.agentDir,
+        internals: mcp.internals,
+        codemodeAvailable: options.codemodeAvailable,
+      })
+    : undefined;
+  const extensions = [
+    builtin("tool-search", gate("tool-search", createToolSearchExtension())),
+    builtin("mcp", gate(
+      "mcp",
+      mcp.available && mcpHost
+        ? createMcpExtension({
+            loadConfig: createMcpExtensionConfigLoader(mcp.internals, options.agentDir),
+            createTransport: mcpHost.wrapTransportFactory(createPiWebMcpTransportFactory(mcp.internals)),
+            // The host already waited, and Stop ends its wait. The extension's own wait for
+            // servers with `direct` tools, at a session's first prompt, ignores Stop.
+            startupWaitMs: 0,
+            // `/mcp login` already shows the address in the chat; a browser
+            // opened on the server host is one a remote user never sees.
+            openUrl: () => {},
+          })
+        : unavailableExtension,
+    )),
+  ];
+  if (mcpHost) extensions.push(mcpHost.extension());
+  return { extensions, mcpHost };
 }
 
 /**
@@ -371,6 +460,37 @@ export async function createSubagentCodemodeExtension(options: {
   };
 }
 
+/**
+ * MCP for a subagent whose profile turns it on (`mcp: on`): `builtin:tool-search` and
+ * `builtin:mcp` with a host of the child's own, as a normal session loads them. The child names
+ * both in `additionalExtensionPaths` (`SUBAGENT_MCP_EXTENSION_PATHS`), which loads a built-in
+ * under `noExtensions` as well, but also past a `-builtin:` setting, so each factory reads its
+ * switch on every load, as the child's Code mode does. `codemode` servers are reachable from
+ * scripts only when the child has Code mode; otherwise they register as `deferred`.
+ */
+export async function createSubagentMcpExtensions(options: {
+  agentDir: string;
+  cwd: string;
+  projectTrusted: () => boolean;
+  codemode: boolean;
+  /** Timing overrides for tests. */
+  mcpHost?: Pick<McpHostOptions, "idleMs" | "promptWaitMs">;
+}): Promise<PiWebBuiltinExtensions> {
+  return createMcpBuiltins(await loadMcpRuntime(), {
+    agentDir: options.agentDir,
+    codemodeAvailable: () => options.codemode,
+    ...(options.mcpHost ? { mcpHost: options.mcpHost } : {}),
+    gate: (name, factory) => async (pi) => {
+      const switches = await readBuiltinExtensionSwitches({
+        agentDir: options.agentDir,
+        cwd: options.cwd,
+        projectTrusted: options.projectTrusted(),
+      });
+      if (switches[name].enabled) await factory(pi);
+    },
+  });
+}
+
 export interface PiWebBuiltinExtensionsOptions {
   agentDir: string;
   /** Timing overrides for tests. */
@@ -389,33 +509,13 @@ export async function createPiWebBuiltinExtensions(
   options: PiWebBuiltinExtensionsOptions,
 ): Promise<PiWebBuiltinExtensions> {
   const [sandbox, mcp] = await Promise.all([checkCodemodeSandbox(), loadMcpRuntime()]);
-  const mcpHost = mcp.available
-    ? new McpHost({
-        ...options.mcpHost,
-        agentDir: options.agentDir,
-        internals: mcp.internals,
-        codemodeAvailable: () => sandbox.available,
-      })
-    : undefined;
-  const extensions = [
-    builtin("codemode", sandbox.available ? createCodemodeExtension() : unavailableExtension),
-    builtin("tool-search", createToolSearchExtension()),
-    builtin(
-      "mcp",
-      mcp.available && mcpHost
-        ? createMcpExtension({
-            loadConfig: createMcpExtensionConfigLoader(mcp.internals, options.agentDir),
-            createTransport: mcpHost.wrapTransportFactory(createPiWebMcpTransportFactory(mcp.internals)),
-            // The host already waited, and Stop ends its wait. The extension's own wait for
-            // servers with `direct` tools, at a session's first prompt, ignores Stop.
-            startupWaitMs: 0,
-            // `/mcp login` already shows the address in the chat; a browser
-            // opened on the server host is one a remote user never sees.
-            openUrl: () => {},
-          })
-        : unavailableExtension,
-    ),
-  ];
-  if (mcpHost) extensions.push(mcpHost.extension());
-  return { extensions, mcpHost };
+  const { extensions, mcpHost } = createMcpBuiltins(mcp, {
+    agentDir: options.agentDir,
+    codemodeAvailable: () => sandbox.available,
+    ...(options.mcpHost ? { mcpHost: options.mcpHost } : {}),
+  });
+  return {
+    extensions: [builtin("codemode", sandbox.available ? createCodemodeExtension() : unavailableExtension), ...extensions],
+    mcpHost,
+  };
 }

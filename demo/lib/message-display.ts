@@ -1,11 +1,68 @@
+import { stripAnsi } from "./ansi";
 import type { AgentMessage, AssistantContentBlock, AssistantMessage, ThinkingContent, ToolCallContent } from "./types";
 
 interface DisplayOptions {
   isStreaming?: boolean;
 }
 
+const THINKING_PREVIEW_SOURCE_CHARS = 4_000;
+
+/** The thinking's first line, without the terminal escapes a model may write (#1753). */
 export function getThinkingPreview(thinking: string): string {
-  return thinking.trimStart().match(/^[^\r\n]{0,240}/u)?.[0].trimEnd() ?? "";
+  const head = stripAnsi(thinking.trimStart().slice(0, THINKING_PREVIEW_SOURCE_CHARS)).trimStart();
+  return head.match(/^[^\r\n]{0,240}/u)?.[0].trimEnd() ?? "";
+}
+
+export const THINKING_PIECE_CHARS = 8_000;
+
+/** A piece of a thinking text; `lineBreak`: a "\n" follows it there, left out of the pieces. */
+export interface ThinkingPiece {
+  text: string;
+  lineBreak: boolean;
+}
+
+/**
+ * Cuts a long thinking text at the first line break past each
+ * THINKING_PIECE_CHARS characters, so the expanded block lays it out piece
+ * by piece (#1196). The line break at a cut is left out: the block boundary
+ * stands in for it. One that ends an empty line is never a cut. A piece with
+ * no line break by twice THINKING_PIECE_CHARS is cut there, losing nothing
+ * and never splitting a surrogate pair. A cut depends only on the text
+ * before it, so while thinking streams only the last piece changes. Text that
+ * fits one piece stays one.
+ */
+export function splitThinkingPieces(thinking: string): ThinkingPiece[] {
+  const pieces: ThinkingPiece[] = [];
+  let start = 0;
+  while (thinking.length - start > THINKING_PIECE_CHARS) {
+    const from = start + THINKING_PIECE_CHARS;
+    const hardCut = from + THINKING_PIECE_CHARS;
+    // Searched up to the hard cut only: an unbroken line is not scanned to
+    // its end again for every piece.
+    const window = thinking.slice(from, hardCut + 1);
+    let found = window.indexOf("\n");
+    // Never at a "\n" that ends an empty line: the piece would end in a line
+    // break, and a block draws no line for a trailing one, so that empty line
+    // would be lost.
+    while (found >= 0 && /\n\r?$/.test(thinking.slice(from + found - 2, from + found))) {
+      found = window.indexOf("\n", found + 1);
+    }
+    if (found >= 0) {
+      const lineBreak = from + found;
+      if (lineBreak === thinking.length - 1) break;
+      pieces.push({ text: thinking.slice(start, lineBreak), lineBreak: true });
+      start = lineBreak + 1;
+    } else if (thinking.length > hardCut) {
+      const last = thinking.charCodeAt(hardCut - 1);
+      const cut = last >= 0xd800 && last <= 0xdbff ? hardCut - 1 : hardCut;
+      pieces.push({ text: thinking.slice(start, cut), lineBreak: false });
+      start = cut;
+    } else {
+      break;
+    }
+  }
+  pieces.push({ text: thinking.slice(start), lineBreak: false });
+  return pieces;
 }
 
 /**

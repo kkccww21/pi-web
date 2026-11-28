@@ -1,6 +1,8 @@
+import type { Provider } from "@earendil-works/pi-ai";
 import {
   createMcpExtension,
   getPackageDir,
+  type InlineExtension,
   type LoadedMcpConfig,
   type McpExposure,
   type McpExtensionOptions,
@@ -47,7 +49,8 @@ const MEMBERS = {
   getMcpToolExposure: { module: "mcpServers", kind: "function" },
   signInMcpServer: { module: "mcpOAuth", kind: "function" },
   McpOAuthCredentialStore: { module: "mcpOAuth", kind: "class" },
-  McpSignInCancelledError: { module: "mcpOAuth", kind: "class" },
+  // pi 1.5.1 moved it to pi-mcp/oauth; runtime.js re-exports the class oauth.js throws.
+  McpSignInCancelledError: { module: "mcpRuntime", kind: "class" },
   resolveConfigValueOrThrow: { module: "configValues", kind: "function" },
   resolveHeadersOrThrow: { module: "configValues", kind: "function" },
   getConfigValueEnvVarNames: { module: "configValues", kind: "function" },
@@ -63,8 +66,6 @@ export type McpOAuthCredentialStore = NonNullable<McpExtensionOptions["credentia
 /** One server's slice of the credential store. */
 export type McpOAuthServerStore = ReturnType<McpOAuthCredentialStore["forServer"]>;
 
-/** pi-mcp's `McpOAuthStateStore`, which sign-in reads and writes. */
-export type McpOAuthStateStore = Pick<McpOAuthServerStore, "load" | "save">;
 
 /** pi-mcp's `StdioTransportOptions`. */
 export interface StdioTransportOptions {
@@ -106,36 +107,6 @@ export interface McpTool {
   _meta?: Record<string, unknown>;
 }
 
-/** pi-mcp's `ContentAnnotations`. */
-export interface McpContentAnnotations {
-  audience?: ("user" | "assistant")[];
-  priority?: number;
-  lastModified?: string;
-}
-
-/** pi-mcp's `Resource`, from `resources/list`. */
-export interface McpResource {
-  uri: string;
-  name: string;
-  title?: string;
-  description?: string;
-  mimeType?: string;
-  size?: number;
-  annotations?: McpContentAnnotations;
-  _meta?: Record<string, unknown>;
-}
-
-/** pi-mcp's `ResourceTemplate`, from `resources/templates/list`. */
-export interface McpResourceTemplate {
-  uriTemplate: string;
-  name: string;
-  title?: string;
-  description?: string;
-  mimeType?: string;
-  annotations?: McpContentAnnotations;
-  _meta?: Record<string, unknown>;
-}
-
 /** pi-mcp's `OAuthChallenge`, parsed from a server's `WWW-Authenticate` header. */
 export interface McpOAuthChallenge {
   resourceMetadataUrl?: URL;
@@ -152,8 +123,8 @@ export interface McpOAuthSettings {
   callbackUrl?: string;
   scope?: string;
   clientName?: string;
-  /** How pi identifies itself without `clientId`: dynamic registration, or its Client ID Metadata Document (pi 1.0.1). */
-  clientRegistration?: "dcr" | "cimd";
+  /** How pi identifies itself without `clientId`: its Client ID Metadata Document when supported (pi 1.5's default), dynamic registration, or always the document. */
+  clientRegistration?: "auto" | "dcr" | "cimd";
   authServerMetadataUrl?: URL;
 }
 
@@ -186,9 +157,8 @@ export interface McpServerConnection {
   state: McpServerState;
   error: string | undefined;
   tools: McpTool[];
+  /** Whether the server offers resources; the SDK lists them only when a resource tool asks. */
   hasResources: boolean;
-  resources: McpResource[];
-  resourceTemplates: McpResourceTemplate[];
   /** Server instructions from `initialize`. */
   instructions: string | undefined;
   /** Last OAuth challenge from the server; sign-in uses its resource metadata URL and scope. */
@@ -217,7 +187,8 @@ export interface McpSignInPrompt {
 
 export interface McpSignInOptions {
   serverUrl: string;
-  store: McpOAuthStateStore;
+  /** Sign-in refreshes stored tokens under the store's refresh lock first (pi 1.5.1). */
+  store: McpOAuthServerStore;
   settings: McpOAuthSettings;
   challenge?: McpOAuthChallenge;
   prompt: McpSignInPrompt;
@@ -340,6 +311,17 @@ function resolvedSdkPackageDir(cwd: string): string {
   if (!manifestPath) throw new Error(`cannot resolve ${SDK_PACKAGE} from ${cwd}`);
   return realpathSync(join(manifestPath, ".."));
 }
+
+// The CLI's /llama command needs its TUI. Load just its provider for the web.
+export const llamaCppExtension: InlineExtension = {
+  name: "llama.cpp",
+  builtin: true,
+  async factory(pi) {
+    const path = join(resolvedSdkPackageDir(process.cwd()), "dist/extensions/llama/provider.js");
+    const { createLlamaProvider } = await importFile(path) as { createLlamaProvider(): { provider: Provider } };
+    pi.registerProvider(createLlamaProvider().provider);
+  },
+};
 
 async function importSdkModules(packageDir: string): Promise<LoadedModules | string> {
   const paths = Object.fromEntries(
