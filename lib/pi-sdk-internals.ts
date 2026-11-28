@@ -10,9 +10,9 @@ import {
   type McpServerEntry,
   type McpTransportFactory,
 } from "@earendil-works/pi-coding-agent";
-import { readFileSync, realpathSync } from "node:fs";
-import { findPackageJSON } from "node:module";
-import { join } from "node:path";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
+import * as nodeModule from "node:module";
+import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 
 // MCP support the SDK ships but its package does not export (ADR 0006): the
@@ -291,13 +291,35 @@ function packageImportEntry(manifest: unknown): string | undefined {
 }
 
 /**
+ * The package root's `package.json` for `packageName`, resolved from the
+ * containing location `base` (a file path). Node's `findPackageJSON` (v22.14+)
+ * is authoritative, but runtimes without it — notably bun — leave the named
+ * export `undefined`; those fall back to walking up the `node_modules` tree,
+ * which is exactly how a bare specifier resolves. The callers only need the
+ * manifest path (the import entry is picked separately), so the walk is exact
+ * for the node_modules installs pi-web runs in.
+ */
+function findPackageJson(packageName: string, base: string): string | undefined {
+  const nodeFind = nodeModule.findPackageJSON;
+  if (typeof nodeFind === "function") return nodeFind(packageName, base);
+  const parts = packageName.split("/");
+  let dir = dirname(base);
+  for (;;) {
+    const candidate = join(dir, "node_modules", ...parts, "package.json");
+    if (existsSync(candidate)) return candidate;
+    const parent = dirname(dir);
+    if (parent === dir) return undefined;
+    dir = parent;
+  }
+}
+
+/**
  * pi-mcp is a dependency of the SDK, not of pi-web, so it is resolved from the
  * SDK file that imports it: the copy runtime.js uses, whether npm nested it
  * under the SDK or hoisted it.
  */
 function resolveMcpClientEntry(packageDir: string): string {
-  const importer = pathToFileURL(join(packageDir, SDK_MODULES.mcpRuntime)).href;
-  const manifestPath = findPackageJSON(MCP_PACKAGE, importer);
+  const manifestPath = findPackageJson(MCP_PACKAGE, join(packageDir, SDK_MODULES.mcpRuntime));
   if (!manifestPath) throw new Error(`cannot resolve ${MCP_PACKAGE}`);
   const entry = packageImportEntry(JSON.parse(readFileSync(manifestPath, "utf8")));
   if (!entry) throw new Error(`${manifestPath} declares no import entry`);
@@ -307,7 +329,7 @@ function resolveMcpClientEntry(packageDir: string): string {
 function resolvedSdkPackageDir(cwd: string): string {
   // Next.js runs the server with the project as cwd, and resolves externals
   // from its build output inside the project, so both find the same package.
-  const manifestPath = findPackageJSON(SDK_PACKAGE, pathToFileURL(join(cwd, "package.json")).href);
+  const manifestPath = findPackageJson(SDK_PACKAGE, join(cwd, "package.json"));
   if (!manifestPath) throw new Error(`cannot resolve ${SDK_PACKAGE} from ${cwd}`);
   return realpathSync(join(manifestPath, ".."));
 }

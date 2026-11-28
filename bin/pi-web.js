@@ -2,9 +2,11 @@
 "use strict";
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
-const { getUnsupportedNodeVersionMessage, isNodeVersionSupported } = require("./node-version");
+const { isNodeVersionSupported, getUnsupportedNodeVersionMessage } = require("./node-version");
 
-if (!isNodeVersionSupported(process.versions.node)) {
+// Only gate on the node version when this launcher itself runs on node; under
+// the bun runtime (bun bin/pi-web.js) node is not involved.
+if (typeof Bun === "undefined" && !isNodeVersionSupported(process.versions.node)) {
   console.error(getUnsupportedNodeVersionMessage(process.versions.node));
   process.exit(1);
 }
@@ -19,6 +21,8 @@ const fs = require("fs");
 const { getHelpText, parseCommandLine } = require("./pi-web-options");
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const { getNextNodeArgs } = require("./pi-web-node-args");
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const { getServerRunner } = require("./pi-web-runtime");
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const { wireChildProcessLifecycle } = require("./process-lifecycle");
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -121,9 +125,20 @@ function startServer({ port, hostname, openBrowser }) {
   const nextArgs = ["start", "-p", port];
   nextArgs.push("-H", hostname);
 
-  // Always run next's JS entry with node directly — avoids .bin symlink issues
-  // and path-with-spaces problems on Windows when shell: true is used.
-  const child = spawn(process.execPath, getNextNodeArgs(nextBin, nextArgs), {
+  // bun is the default runtime, node the opt-in one (PI_WEB_RUNTIME=node).
+  // Bun runs next's JS entry directly with --bun (its shebang is node), which
+  // also avoids .bin symlink issues; node keeps the riscv64 flag handling.
+  let runner;
+  try {
+    runner = getServerRunner();
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error));
+    process.exit(1);
+  }
+  const childArgs = runner.runtime === "node"
+    ? [...getNextNodeArgs(nextBin, nextArgs)]
+    : ["--bun", nextBin, ...nextArgs];
+  const child = spawn(runner.command, childArgs, {
     cwd: pkgDir,
     stdio: ["inherit", "pipe", "inherit"],
     env: { ...process.env, PI_WEB_HOSTNAME: hostname },
@@ -136,6 +151,7 @@ function startServer({ port, hostname, openBrowser }) {
     record: {
       pid: process.pid,
       nextPid: child.pid,
+      runtime: runner.runtime,
       port: Number(port),
       hostname,
       url: getOpenUrl(hostname, port),

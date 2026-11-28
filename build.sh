@@ -2,7 +2,9 @@
 # pi-web 一键: stop 服务 -> build -> start 服务
 #
 # 新系统适配: 若 pi-web.service 未安装（没配自启动），脚本会自动安装 unit 并
-# enable 开机自启；无 bun 时构建回退 npm run build（node）。
+# enable 开机自启；构建/运行默认用 bun，bun 缺失或版本不匹配时回退 node。
+# bun 版本要求: 必须是当前最新版 ${BUN_VERSION}（见下方 BUN_VERSION 常量，
+# bun upgrade 升级后重跑本脚本；版本不匹配时构建自动回退 node）。
 #
 # 直接 ./build.sh 即可——会自动交给 systemd-run 后台跑（system.slice），
 # 敲完这条命令 SSH 马上就能关。
@@ -37,25 +39,50 @@ fi
 
 cd "$(dirname "$SELF")"
 
-# systemd-run 的默认 PATH 没有 nvm，补上
+# systemd-run 的默认 PATH 没有 nvm / ~/.bun，补上
 if ! command -v node >/dev/null 2>&1; then
   for d in /root/.nvm/versions/node/*/bin; do
     [ -x "$d/node" ] && export PATH="$d:$PATH"
   done
 fi
 command -v node >/dev/null 2>&1 || { echo "!! 找不到 node" >&2; exit 1; }
-# 构建器: 有 bun 走 bun（JSC 堆比 V8 省内存），没有则回退 npm run build（node，
-# package.json 里已带 NODE_OPTIONS=--max-old-space-size）
+if ! command -v bun >/dev/null 2>&1; then
+  for d in "${HOME:-/root}/.bun/bin" /root/.bun/bin; do
+    [ -x "$d/bun" ] && export PATH="$d:$PATH"
+  done
+fi
+# 构建/运行默认用 bun（JSC 堆比 V8 省内存；NODE_OPTIONS 对 Bun 无效），
+# 但必须是当前最新版本 BUN_VERSION；缺失或版本不符则回退 node。
+# 升级后更新这个常量到新版号（https://github.com/oven-sh/bun/releases）。
+BUN_VERSION=1.4.5
 HAVE_BUN=0
-command -v bun >/dev/null 2>&1 && HAVE_BUN=1
+if command -v bun >/dev/null 2>&1; then
+  BUN_INSTALLED=$(bun --version)
+  if [ "$BUN_INSTALLED" = "$BUN_VERSION" ]; then
+    HAVE_BUN=1
+  else
+    echo "!! bun 版本 ${BUN_INSTALLED} 不是要求的最新 ${BUN_VERSION}，本次构建回退 node"
+    echo "   升级: bun upgrade（升到 ${BUN_VERSION} 后重跑本脚本即用 bun）"
+  fi
+fi
 # 服务端口取自 package.json 的 start 脚本（curl 探活要用），缺省 30141
 PORT=$(node -p "const s=require('./package.json').scripts;const m=(s.start||'').match(/-p\\s*(\\d+)/);m?m[1]:'30141'" 2>/dev/null || echo 30141)
 
 # ---- 服务单元自愈: 新系统没装 pi-web.service 时自动安装并设为开机自启
+# 运行器跟构建器保持一致: HAVE_BUN=1 时 ExecStart 走 npm run start（bun），
+# 否则 npm run start:node（node）
 ensure_pi_web_service() {
   local unit=/etc/systemd/system/pi-web.service
   [ -f "$unit" ] && return 0
   echo "==> 检测到 pi-web.service 未安装，自动安装并设为开机自启..."
+  local start_script bin_dir
+  if [ "$HAVE_BUN" = 1 ]; then
+    start_script=start
+    bin_dir=$(dirname "$(command -v bun)")
+  else
+    start_script=start:node
+    bin_dir=$(dirname "$(command -v node)")
+  fi
   cat > "$unit" <<EOF
 [Unit]
 Description=Pi Web (pi coding agent web UI)
@@ -66,10 +93,10 @@ Wants=network-online.target
 Type=simple
 WorkingDirectory=$(pwd)
 Environment=NODE_ENV=production
-Environment=PATH=$(dirname "$(command -v node)"):/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+Environment=PATH=${bin_dir}:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 # 构建锁: build 进行中 start 时在此等待，避免加载半截 .next
 ExecStartPre=-/usr/bin/flock /run/pi-web.building /bin/true
-ExecStart=$(command -v npm) run start
+ExecStart=$(command -v npm) run ${start_script}
 Restart=always
 RestartSec=3
 
@@ -78,7 +105,7 @@ WantedBy=multi-user.target
 EOF
   systemctl daemon-reload
   systemctl enable pi-web.service
-  echo "    pi-web.service 已安装并 enable（开机自启，npm run start，端口 $PORT）"
+  echo "    pi-web.service 已安装并 enable（开机自启，npm run ${start_script}，端口 $PORT）"
 }
 
 # 锁: 防并发 build；build 期间手动 start pi-web.service 也不会崩（ExecStartPre 会等锁释放）
@@ -183,12 +210,12 @@ if ! resize_swapfile "$LARGE_SWAP_GB"; then
 fi
 
 if [ "$HAVE_BUN" = 1 ]; then
-  echo "==> [2/4] bun build（Bun runtime + Turbopack，JSC 堆比 V8 省内存；NODE_OPTIONS 对 Bun 无效）..."
+  echo "==> [2/4] bun build（Bun ${BUN_VERSION} runtime + Turbopack，JSC 堆比 V8 省内存；NODE_OPTIONS 对 Bun 无效）..."
   # bun run build 走的是 shell，next 的 shebang 会回退 node；必须 --bun 直接用 Bun runtime 执行 next
   BUILD_CMD=(bun --bun node_modules/.bin/next build)
 else
-  echo "==> [2/4] npm run build（无 bun，回退 node + NODE_OPTIONS）..."
-  BUILD_CMD=(npm run build)
+  echo "==> [2/4] npm run build:node（无可用 bun，回退 node + NODE_OPTIONS）..."
+  BUILD_CMD=(npm run build:node)
 fi
 if "${BUILD_CMD[@]}"; then
   echo "==> [3/4] 构建成功，swap 缩回 ${ORIG_SWAP_GB}G..."
