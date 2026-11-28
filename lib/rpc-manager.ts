@@ -1568,10 +1568,10 @@ export class AgentSessionWrapper {
           };
 
           this.pendingPromptCount += 1;
-          // Providers that stream empty tool-call ids/names poison the live
-          // transcript (and the persisted file) so that strict OpenAI-format
-          // upstreams reject every retry with 400. Heal both before the next
-          // request so the session can retry itself without a reload.
+          // FORK(empty-toolcall): heal the live transcript (and persist it) before
+          // every prompt — see docs/agents/fork-merge.md. Providers that stream
+          // empty tool-call ids/names poison the transcript so that strict
+          // OpenAI-format upstreams reject every retry with 400.
           const transcriptRepairs = sanitizeAgentMessages(
             this.inner.agent.state?.messages ?? [],
           );
@@ -3690,9 +3690,10 @@ export async function startRpcSession(
 
   let sessionManager: SessionManager;
   if (sessionFile) {
-    // A history poisoned by a provider empty tool-call (toolResult with an
-    // empty toolCallId) makes every prompt 400 at the upstream. Repair the
-    // file transparently before the SDK loads it.
+    // FORK(empty-toolcall): repair the session file before the SDK loads it —
+    // see docs/agents/fork-merge.md. A history poisoned by a provider empty
+    // tool-call (toolResult with an empty toolCallId) makes every prompt 400
+    // at the upstream.
     const fileRepair = sanitizeSessionFile(
       sessionFile,
       join(getAgentDir(), "session-repair-backups"),

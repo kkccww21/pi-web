@@ -128,6 +128,8 @@ function startServer({ port, hostname, openBrowser }) {
   // bun is the default runtime, node the opt-in one (PI_WEB_RUNTIME=node).
   // Bun runs next's JS entry directly with --bun (its shebang is node), which
   // also avoids .bin symlink issues; node keeps the riscv64 flag handling.
+  // FORK(bun): bun is the default runtime, node the opt-in one
+  // (PI_WEB_RUNTIME=node). See docs/agents/fork-merge.md.
   let runner;
   try {
     runner = getServerRunner();

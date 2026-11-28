@@ -1,10 +1,11 @@
 const CACHE_PREFIX = "pi-web";
 const CACHE_VERSION = new URL(self.location.href).searchParams.get("v") || "dev";
-// Next.js chunk names are content-hashed, so an entry in the immutable cache
-// is always fresh for the deploy that built it. One cache shared across app
-// versions: an upgrade misses only the new chunks, everything the previous
-// shell already cached loads instantly, and those chunks keep serving the
-// cached shell below when a congested tunnel stalls the document request.
+// FORK(pwa): Next.js chunk names are content-hashed, so an entry in the
+// immutable cache is always fresh for the deploy that built it. One cache
+// shared across app versions: an upgrade misses only the new chunks,
+// everything the previous shell already cached loads instantly, and those
+// chunks keep serving the cached shell below when a congested tunnel stalls
+// the document request. See docs/agents/fork-merge.md.
 const STATIC_CACHE = `${CACHE_PREFIX}-static`;
 // Per app version: the non-hashed precache (offline page, icons) plus the
 // cached page shells, dropped when the next version activates.

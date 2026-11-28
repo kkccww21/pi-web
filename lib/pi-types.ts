@@ -180,6 +180,7 @@ export interface AgentSessionLike {
       readonly systemPrompt?: string;
       thinkingLevel?: string;
       streamingMessage?: PiAgentMessage;
+      /** FORK(empty-toolcall): the sanitizer heals this live list; the SDK exposes it read-only. See docs/agents/fork-merge.md. */
       messages?: PiAgentMessage[];
       /** The declared tools, with the descriptions `prepareLoadout` hooks set for the model. */
       readonly tools?: readonly { readonly name: string; readonly description: string; readonly executionMode?: "parallel" | "sequential" }[];

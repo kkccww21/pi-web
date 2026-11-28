@@ -1,0 +1,56 @@
+# Merging upstream
+
+This fork periodically merges `upstream/main`. Upstream knows nothing about the
+fork's hunks, so a merge can silently drop one. This ledger lists every
+divergence and how to verify it survived. Re-run it after each merge.
+
+## Convention
+
+- Every fork-specific hunk in a **shared** file (one upstream also edits)
+  carries a `FORK(<feature>):` comment naming the feature.
+  `grep -rn "FORK(" lib bin public` lists every marker; a marker missing
+  after a merge means that hunk was lost — re-apply it from the last
+  pre-merge commit (`git show <last-fork-commit>:<file>`).
+- Fork-only commits are tagged `(fork)` in the subject
+  (`git log --grep "(fork)" main --not upstream/main`).
+- `scripts/check-fork.sh` verifies the markers and runs the pinned fork
+  tests; it must pass after every merge.
+
+## Fork-only files
+
+New files upstream has no counterpart for. A merge cannot drop them, but if
+one is ever missing, restore it from git history.
+
+| File | Purpose |
+| --- | --- |
+| `build.sh` | one-click stop → build → start (bun-preferred, systemd-run, self-installing service) |
+| `bin/pi-web-runtime.js` | bun/node server-runner choice (`PI_WEB_RUNTIME=node` opts in to node) |
+| `lib/session-sanitizer.ts` (+ `.test.mjs`) | `FORK(empty-toolcall)`: repairs empty tool-call ids/names that poison a session's history |
+
+## Fork-specific hunks in shared files
+
+Upstream edits these too; the listed hunk is the fork's and must survive a
+merge. Verify with the marker grep plus the noted test.
+
+| File | Hunk | Verify |
+| --- | --- | --- |
+| `lib/rpc-manager.ts` | two `FORK(empty-toolcall)` hooks: file repair in `startRpcSession`, in-memory repair before every prompt | `lib/session-sanitizer.test.mjs` |
+| `lib/pi-types.ts` | `agent.state.messages?` read-only mirror the sanitizer heals | typecheck (`tsc --noEmit`) |
+| `lib/pi-sdk-internals.ts` | `FORK(bun)`: `findPackageJson` falls back to a `node_modules` walk when Node's `findPackageJSON` is absent (bun); `FORK(llama)`: `llamaCppExtension` loads just the provider for model listing | `lib/pi-sdk-internals.test.mjs`; under bun the `builtin:llama.cpp` "findPackageJSON is not a function" popup is the regression signal |
+| `public/sw.js` (+ `.test.mjs`) | `FORK(pwa)`: versioned runtime cache plus shared immutable static cache | `public/sw.test.mjs` |
+| `bin/pi-web.js`, `bin/pi-web-options.js` | `FORK(bun)`: bun is the default runtime, node-version gate skipped under bun, `PI_WEB_RUNTIME` documented | read |
+| `package.json` | port 30111, bun build/start scripts (`build:node`/`start:node` keep the node path), `allowScripts` approvals | read; keep the `:node` script pair when upstream changes the base scripts |
+| `Dockerfile` | bun base image, `bun --bun` build/run, bun healthcheck | read |
+| `.gitignore` | `.pi/` local session dir, `nohup.out` | read |
+| `AGENTS.md` | this fork's notes; upstream's AGENTS.md changes are reconciled, not taken verbatim | read |
+
+## After each merge
+
+1. Resolve conflicts with this ledger in front of you: every shared file
+   above must keep its hunk.
+2. `bash scripts/check-fork.sh` — markers + pinned fork tests.
+3. `node_modules/.bin/tsc --noEmit` and `npm test`.
+4. Build and serve under bun (`./build.sh`), open a session; a red
+   `builtin:llama.cpp` notice means the `findPackageJson` fallback was lost.
+5. If a hunk moved or was reworked, move its `FORK(` marker with it and
+   update this table.

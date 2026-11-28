@@ -1,0 +1,61 @@
+#!/usr/bin/env bash
+# Verify that the fork's divergences from upstream/main survived (a merge or a
+# rebase can silently drop them). Run after every merge of upstream/main;
+# see docs/agents/fork-merge.md for what each check pins.
+set -uo pipefail
+cd "$(dirname "$0")/.."
+
+fail=0
+check() { # $1 description; $2 file; $3 fixed pattern (empty = file must exist)
+  if [ -z "${3:-}" ]; then
+    [ -f "$2" ] && echo "  ok   $1" || { echo "  FAIL $1 (missing $2)"; fail=1; }
+    return
+  fi
+  if grep -qF -- "$3" "$2" 2>/dev/null; then
+    echo "  ok   $1"
+  else
+    echo "  FAIL $1 (missing '$3' in $2)"
+    fail=1
+  fi
+}
+
+echo "== fork-only files"
+check "build.sh"            build.sh
+check "bun runner"          bin/pi-web-runtime.js
+check "session sanitizer"   lib/session-sanitizer.ts
+check "sanitizer tests"     lib/session-sanitizer.test.mjs
+
+echo "== FORK markers in shared files"
+check "rpc-manager prompt hook"   lib/rpc-manager.ts "FORK(empty-toolcall)"
+check "rpc-manager start hook"    lib/rpc-manager.ts "sanitizeSessionFile("
+check "pi-types messages mirror"  lib/pi-types.ts     "FORK(empty-toolcall)"
+check "sdk internals bun fallback" lib/pi-sdk-internals.ts "FORK(bun)"
+check "sdk internals llama"       lib/pi-sdk-internals.ts "FORK(llama)"
+check "sanitizer doc marker"      lib/session-sanitizer.ts "FORK(empty-toolcall)"
+check "sw pwa cache split"        public/sw.js "FORK(pwa)"
+check "launcher bun default"      bin/pi-web.js "FORK(bun)"
+
+echo "== content invariants (upstream-adjacent)"
+check "package.json bun build"    package.json "bun --bun"
+check "package.json node scripts" package.json "build:node"
+check "package.json port 30111"   package.json "30111"
+check "Dockerfile bun image"      Dockerfile "oven/bun"
+check "gitignore .pi/"           .gitignore ".pi/"
+
+echo "== pinned fork tests"
+if node --experimental-strip-types --test \
+      lib/session-sanitizer.test.mjs \
+      lib/pi-sdk-internals.test.mjs \
+      public/sw.test.mjs >/dev/null 2>&1; then
+  echo "  ok   sanitizer + sdk-internals + sw tests pass"
+else
+  echo "  FAIL pinned fork tests (rerun without >/dev/null to see which)"
+  fail=1
+fi
+
+if [ "$fail" -eq 0 ]; then
+  echo "check-fork: all fork markers present"
+else
+  echo "check-fork: divergence(s) lost — restore from the last pre-merge commit, see docs/agents/fork-merge.md"
+fi
+exit "$fail"

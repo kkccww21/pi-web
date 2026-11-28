@@ -1,5 +1,9 @@
 "use strict";
 
+// FORK(bun): The Next.js server the launcher spawns. bun is the default
+// runtime; node is the opt-in fallback (PI_WEB_RUNTIME=node). Fork-only
+// file — upstream has no counterpart. See docs/agents/fork-merge.md.
+//
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const fs = require("fs");
 // eslint-disable-next-line @typescript-eslint/no-require-imports

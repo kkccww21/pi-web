@@ -1,5 +1,7 @@
 /**
- * Repair session histories that contain empty tool-call identifiers.
+ * FORK(empty-toolcall): Repair session histories that contain empty
+ * tool-call identifiers. Fork-only file; upstream has no counterpart. See
+ * docs/agents/fork-merge.md.
  *
  * Some OpenAI-compatible upstreams occasionally stream assistant tool calls
  * whose `id`/`name` fields are empty. pi records such a call and its

@@ -291,13 +291,12 @@ function packageImportEntry(manifest: unknown): string | undefined {
 }
 
 /**
- * The package root's `package.json` for `packageName`, resolved from the
- * containing location `base` (a file path). Node's `findPackageJSON` (v22.14+)
- * is authoritative, but runtimes without it — notably bun — leave the named
- * export `undefined`; those fall back to walking up the `node_modules` tree,
- * which is exactly how a bare specifier resolves. The callers only need the
- * manifest path (the import entry is picked separately), so the walk is exact
- * for the node_modules installs pi-web runs in.
+ * FORK(bun): Node's `findPackageJSON` (v22.14+) is authoritative, but runtimes
+ * without it — notably bun — leave the named export `undefined`; those fall
+ * back to walking up the `node_modules` tree, which is exactly how a bare
+ * specifier resolves. The callers only need the manifest path (the import
+ * entry is picked separately), so the walk is exact for the node_modules
+ * installs pi-web runs in. See docs/agents/fork-merge.md.
  */
 function findPackageJson(packageName: string, base: string): string | undefined {
   const nodeFind = nodeModule.findPackageJSON;
@@ -334,7 +333,8 @@ function resolvedSdkPackageDir(cwd: string): string {
   return realpathSync(join(manifestPath, ".."));
 }
 
-// The CLI's /llama command needs its TUI. Load just its provider for the web.
+// FORK(llama): the CLI's /llama command needs its TUI. Load just its provider
+// for the web. See docs/agents/fork-merge.md.
 export const llamaCppExtension: InlineExtension = {
   name: "llama.cpp",
   builtin: true,

@@ -22,6 +22,10 @@ Typecheck: `node_modules/.bin/tsc --noEmit` · Lint: `npm run lint`
 
 The published pi-web ships no lockfile, so its dependencies resolve afresh on install, and pi up to 1.2.0 linked its own packages with `^` ranges. Install every `@earendil-works/*` package the tree holds, the SDK's own dependencies included (`pi-codemode`, `pi-mcp`, `pi-telemetry`, …), with `npm install --save-exact`, so npm reuses those exact versions for the SDK's ranges. `lib/pi-packages.test.mjs` fails on any pi package that is not pinned that way.
 
+## Merging upstream
+
+Fork-only commits are tagged `(fork)` in the subject, and fork-only hunks carry `// FORK(<feature>):` markers (grep `FORK(`). After merging `upstream/main`, read [docs/agents/fork-merge.md](docs/agents/fork-merge.md) — the ledger of every fork divergence (fork-only files, fork hunks in shared files, how to verify each) — and run `bash scripts/check-fork.sh` to confirm no marker or fork-only file was lost; then `node_modules/.bin/tsc --noEmit` and `npm test`. Re-apply any lost hunk from the last pre-merge commit, and move its `FORK(` marker if it was reworked.
+
 ---
 
 ## Architecture
