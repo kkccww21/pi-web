@@ -37,6 +37,8 @@ jobs:
           node-version: 22.19.0
           cache: npm
       - run: npm ci
+      # Pin matches the Dockerfile; bump both when upgrading bun.
+      - run: npm install -g bun@1.4.5
       - run: npx playwright install --with-deps chromium
       - run: npm run build
       - run: npm run test:e2e
