@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # pi-web 一键: stop 服务 -> build -> start 服务
 #
+# 新系统适配: 若 pi-web.service 未安装（没配自启动），脚本会自动安装 unit 并
+# enable 开机自启；无 bun 时构建回退 npm run build（node）。
+#
 # 直接 ./build.sh 即可——会自动交给 systemd-run 后台跑（system.slice），
 # 敲完这条命令 SSH 马上就能关。
 #   断线前看:    journalctl -u pi-web-rebuild -f
@@ -41,8 +44,42 @@ if ! command -v node >/dev/null 2>&1; then
   done
 fi
 command -v node >/dev/null 2>&1 || { echo "!! 找不到 node" >&2; exit 1; }
-# bun 与 node 同装在 nvm bin 目录，上面循环已补；这里再显式校验
-command -v bun >/dev/null 2>&1 || { echo "!! 找不到 bun（构建需要）" >&2; exit 1; }
+# 构建器: 有 bun 走 bun（JSC 堆比 V8 省内存），没有则回退 npm run build（node，
+# package.json 里已带 NODE_OPTIONS=--max-old-space-size）
+HAVE_BUN=0
+command -v bun >/dev/null 2>&1 && HAVE_BUN=1
+# 服务端口取自 package.json 的 start 脚本（curl 探活要用），缺省 30141
+PORT=$(node -p "const s=require('./package.json').scripts;const m=(s.start||'').match(/-p\\s*(\\d+)/);m?m[1]:'30141'" 2>/dev/null || echo 30141)
+
+# ---- 服务单元自愈: 新系统没装 pi-web.service 时自动安装并设为开机自启
+ensure_pi_web_service() {
+  local unit=/etc/systemd/system/pi-web.service
+  [ -f "$unit" ] && return 0
+  echo "==> 检测到 pi-web.service 未安装，自动安装并设为开机自启..."
+  cat > "$unit" <<EOF
+[Unit]
+Description=Pi Web (pi coding agent web UI)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=$(pwd)
+Environment=NODE_ENV=production
+Environment=PATH=$(dirname "$(command -v node)"):/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+# 构建锁: build 进行中 start 时在此等待，避免加载半截 .next
+ExecStartPre=-/usr/bin/flock /run/pi-web.building /bin/true
+ExecStart=$(command -v npm) run start
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
+EOF
+  systemctl daemon-reload
+  systemctl enable pi-web.service
+  echo "    pi-web.service 已安装并 enable（开机自启，npm run start，端口 $PORT）"
+}
 
 # 锁: 防并发 build；build 期间手动 start pi-web.service 也不会崩（ExecStartPre 会等锁释放）
 LOCK=/run/pi-web.building
@@ -77,7 +114,7 @@ restore_on_failure() {
     echo "    .next 未被本次 build 改动 → 拉回旧构建，避免服务被撂倒" >&2
     systemctl start pi-web.service || echo "!! 启动失败，systemctl status pi-web.service 看原因" >&2
     sleep 3
-    local code=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:30141/ || true)
+    local code=$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:${PORT}/" || true)
     echo "    服务: $(systemctl is-active pi-web.service)（旧构建） HTTP /: ${code:-无响应}" >&2
     echo "    注意：跑的是旧构建，源码修复后重跑 ./build.sh 才会生效！" >&2
   else
@@ -87,7 +124,7 @@ restore_on_failure() {
 trap 'rm -f "$LOCK"' EXIT
 trap 'echo "!! build.sh 被中断"; restore_on_failure; exit 130' INT TERM
 
-# ---- 临时扩容 swap：本机物理内存 ~1G，Turbopack build 峰值 ~2.2G，
+# ---- 临时扩容 swap：Turbopack build 峰值内存较大，
 #      先把 /swapfile 扩到 4G，构建成功后缩回原大小；失败则保留 4G 给重试 ----
 # 注意：必须先定义 LARGE_SWAP_GB/ORIG_SWAP_GB 再做磁盘检查（set -u 下提前引用会 unbound variable）
 SWAP_FILE=/swapfile
@@ -97,6 +134,7 @@ ORIG_SWAP_GB=$(swapfile_gb || echo 0)
 [ -n "$ORIG_SWAP_GB" ] || ORIG_SWAP_GB=0
 
 echo "==> [0/4] 前置检查..."
+ensure_pi_web_service
 HEADROOM_GB=2   # build 期间 .next/cache 等产物可能的膨胀余量
 tmp_need=$(( LARGE_SWAP_GB > ORIG_SWAP_GB ? LARGE_SWAP_GB - ORIG_SWAP_GB : 0 ))
 need_gb=$(( tmp_need + HEADROOM_GB ))
@@ -144,16 +182,22 @@ if ! resize_swapfile "$LARGE_SWAP_GB"; then
   echo "!! 继续用原 swap 配置构建（可能很慢或 OOM）" >&2
 fi
 
-echo "==> [2/4] bun build（Bun runtime + Turbopack，JSC 堆比 V8 省内存；NODE_OPTIONS 对 Bun 无效）..."
-# bun run build 走的是 shell，next 的 shebang 会回退 node；必须 --bun 直接用 Bun runtime 执行 next
-if bun --bun node_modules/.bin/next build; then
+if [ "$HAVE_BUN" = 1 ]; then
+  echo "==> [2/4] bun build（Bun runtime + Turbopack，JSC 堆比 V8 省内存；NODE_OPTIONS 对 Bun 无效）..."
+  # bun run build 走的是 shell，next 的 shebang 会回退 node；必须 --bun 直接用 Bun runtime 执行 next
+  BUILD_CMD=(bun --bun node_modules/.bin/next build)
+else
+  echo "==> [2/4] npm run build（无 bun，回退 node + NODE_OPTIONS）..."
+  BUILD_CMD=(npm run build)
+fi
+if "${BUILD_CMD[@]}"; then
   echo "==> [3/4] 构建成功，swap 缩回 ${ORIG_SWAP_GB}G..."
   resize_swapfile "$ORIG_SWAP_GB" || echo "!! swap 缩回失败，之后手动: swapoff $SWAP_FILE && rm $SWAP_FILE && fallocate -l ${ORIG_SWAP_GB}G $SWAP_FILE && chmod 600 $SWAP_FILE && mkswap $SWAP_FILE && swapon $SWAP_FILE" >&2
   echo "==> [4/4] 启动 pi-web.service ..."
   rm -f "$LOCK"   # 先解锁再启动，否则 ExecStartPre 会死等
   systemctl start pi-web.service
   sleep 3
-  code=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:30141/ || true)
+  code=$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:${PORT}/" || true)
   rm -f "$PRE_STATE"
   echo "==> 完成 $(date)"
   echo "    服务: $(systemctl is-active pi-web.service)   HTTP /: ${code:-无响应}（401=密码门，正常）"
