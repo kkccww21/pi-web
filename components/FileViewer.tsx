@@ -12,7 +12,6 @@ import { usePrismLanguages } from "@/hooks/usePrismLanguages";
 import {
   DOCX_PREVIEW_MAX_BYTES,
   HTML_PREVIEW_MAX_BYTES,
-  TEXT_PREVIEW_MAX_BYTES,
   getFileExt,
   isAudioPath,
   isDocumentPreviewPath,
@@ -33,7 +32,6 @@ import { isPlantUmlLang } from "@/lib/plantuml";
 import { DelimitedTable } from "./DelimitedTable";
 import { isDelimitedTablePath } from "@/lib/delimited-table";
 import { FrontmatterCard } from "./FrontmatterCard";
-import { HtmlPreviewFrame } from "./HtmlPreviewFrame";
 import { MentionIcon } from "./SidebarIcons";
 import { diffGapLabel, parseUnifiedPatch, unifiedDiffLines, type SplitDiffCell, type SplitDiffCellType, type SplitDiffGap, type SplitDiffRow, type UnifiedDiffLine } from "@/lib/patch";
 import type { GitFileDiffResponse } from "@/lib/git-types";
@@ -1547,10 +1545,6 @@ function TextFileViewer({
   const [displayMode, setDisplayMode] = useState<DisplayMode>(requestedInitialDisplayMode);
   const [wrapLines, setWrapLines] = useState(initialWrapLines);
   const [watching, setWatching] = useState(false);
-  // Manual refresh counter for preview modes: bumped to force the oversized-HTML
-  // iframe URL (and any cached preview) to reload even when the file size is
-  // unchanged. Fork-local addition, kept out of upstream's data flow.
-  const [previewBust, setPreviewBust] = useState(0);
   const [watchAttempt, superviseWatch] = useWatchRecovery();
   const esRef = useRef<EventSource | null>(null);
   const contentRequestRef = useRef(0);
@@ -1631,7 +1625,7 @@ function TextFileViewer({
 
   const fetchContent = useCallback((filePath: string, offset = 0) => {
     const requestId = ++contentRequestRef.current;
-    const readContent = () => fetch(getFileApiUrl(filePath, "read", sourceSessionId, { offset: offset || undefined }))
+    return fetch(getFileApiUrl(filePath, "read", sourceSessionId, { offset: offset || undefined }))
       .then((r) => r.json())
       .then((d: FileData & { mtime?: string; error?: string }) => {
         if (requestId !== contentRequestRef.current) return null;
@@ -1645,34 +1639,6 @@ function TextFileViewer({
           ? { ...d, content: current.content + d.content }
           : d);
         return d;
-      });
-    // Oversized HTML: the read API paginates in chunks (truncated/nextOffset),
-    // but large generated HTML pages are better served straight into the
-    // streaming preview iframe via /api/file-preview, so check the size via
-    // meta first and hand oversized files to the iframe without pulling the
-    // bytes through the client. Non-HTML files keep the chunked read.
-    const ext = getFileExt(filePath);
-    if (ext !== "html" && ext !== "htm") {
-      return readContent().catch((e) => {
-        if (requestId !== contentRequestRef.current) return null;
-        setError(String(e));
-        return null;
-      });
-    }
-    return fetch(getFileApiUrl(filePath, "meta", sourceSessionId))
-      .then((r) => r.json())
-      .then((meta: FileData & { error?: string }) => {
-        if (requestId !== contentRequestRef.current) return null;
-        if (meta.error) {
-          setError(meta.error);
-          return null;
-        }
-        if (typeof meta.size === "number" && meta.size > TEXT_PREVIEW_MAX_BYTES) {
-          setError(null);
-          setData({ content: "", language: "html", size: meta.size, nextOffset: 0, truncated: false });
-          return meta;
-        }
-        return readContent();
       })
       .catch((e) => {
         if (requestId !== contentRequestRef.current) return null;
@@ -1680,14 +1646,6 @@ function TextFileViewer({
         return null;
       });
   }, [sourceSessionId]);
-
-  // Fork-local: manual preview refresh. Re-fetches content in place (display
-  // mode, scroll position and the watch SSE stay untouched) and bumps the
-  // preview bust so oversized-HTML iframes reload even when the size is equal.
-  const handleRefreshPreview = useCallback(() => {
-    setPreviewBust((current) => current + 1);
-    fetchContent(filePath);
-  }, [fetchContent, filePath]);
 
   const fetchGitDiff = useCallback(async (targetPath: string) => {
     const requestId = ++gitDiffRequestRef.current;
@@ -1735,32 +1693,6 @@ function TextFileViewer({
       active = false;
     };
   }, [filePath, fetchContent, sourceSessionId]);
-
-  // Defensive fallback: large generated HTML pages can be streamed straight
-  // into the preview iframe by /api/file-preview even when the chunked read
-  // fails. Confirm the file really is HTML via "meta" (no content needed)
-  // and swap the error view for a preview without pulling the bytes through
-  // the client. Any other error
-  // or non-HTML file leaves the original error untouched.
-  useEffect(() => {
-    if (!error) return;
-    let active = true;
-    fetch(getFileApiUrl(filePath, "meta", sourceSessionId))
-      .then((r) => r.json())
-      .then((meta: FileData & { error?: string }) => {
-        if (!active || meta?.error) return;
-        if (meta?.language === "html" && typeof meta.size === "number") {
-          setError(null);
-          setData({ content: "", language: "html", size: meta.size, nextOffset: 0, truncated: false });
-        }
-      })
-      .catch(() => {
-        // Keep the original read error.
-      });
-    return () => {
-      active = false;
-    };
-  }, [error, filePath, sourceSessionId]);
 
   useEffect(() => {
     setWatching(false);
@@ -2275,20 +2207,6 @@ function TextFileViewer({
                 <MentionIcon size={14} />
               </button>
             )}
-            {effectiveDisplayMode === "preview" && hasPreview && (
-              <button
-                type="button"
-                onClick={handleRefreshPreview}
-                title={t("i18n.refreshPreview")}
-                aria-label={t("i18n.refreshPreview")}
-                className="file-viewer-icon-button"
-              >
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                  <path d="M21 12a9 9 0 1 1-2.64-6.36" />
-                  <polyline points="21 3 21 9 15 9" />
-                </svg>
-              </button>
-            )}
             {/* A split diff always wraps (see SplitDiffView): no wrap choice to offer there. */}
             {(effectiveDisplayMode === "source" || (effectiveDisplayMode === "diff" && diffLayout === "stacked")) && !isBinary && (
               <>
@@ -2368,14 +2286,6 @@ function TextFileViewer({
             isDark={isDark}
             layout={diffLayout}
           />
-        ) : isHtml && !content && effectiveDisplayMode === "source" ? (
-          // Oversized HTML: the content was never fetched (streamed preview
-          // only), so source mode has nothing to show.
-          <div style={{ height: "100%", display: "flex", alignItems: "center", justifyContent: "center", color: "var(--text-muted)", fontSize: 13 }}>
-            {t("i18n.fileTooLargeForSource")}
-          </div>
-        ) : isHtml && !content && effectiveDisplayMode === "preview" ? (
-          <HtmlPreviewFrame filePath={filePath} sourceSessionId={sourceSessionId} bust={(data?.size ?? 0) + previewBust} />
         ) : isHtml && effectiveDisplayMode === "preview" && data?.truncated && !htmlFull?.text ? (
           <div style={{ padding: 24, color: "var(--text-dim)", fontSize: 12 }}>
             {htmlFull?.error ?? t("i18n.loading")}

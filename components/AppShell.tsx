@@ -340,7 +340,6 @@ export function AppShell() {
   useEffect(() => {
     setSidebarOpen(isMobile ? false : desktopSidebarOpenRef.current);
   }, [isMobile]);
-
   useEffect(() => {
     setMobileSidebarReady(true);
   }, []);
