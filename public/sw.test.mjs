@@ -300,6 +300,79 @@ test("a stalled navigation falls back to offline.html", async () => {
   }
 });
 
+test("a stalled navigation serves the cached shell before the offline page", async () => {
+  // The runtime cache keeps the last successful shell of this app version;
+  // its chunks live in the shared immutable cache.
+  const shell = new Response("<!doctype html><title>Pi Web</title>", {
+    status: 200,
+    headers: { "Content-Type": "text/html" },
+  });
+  let shellServed = false;
+  globalThis.caches = {
+    match: async (request) =>
+      (typeof request === "string" ? request : request.url).endsWith("/offline.html")
+        ? new Response("<title>offline</title>")
+        : undefined,
+    open: async (name) =>
+      name === "pi-web-static"
+        ? { put: async () => {} }
+        : {
+            match: async () => {
+              shellServed = true;
+              return shell.clone();
+            },
+            put: async () => {},
+          },
+  };
+  const wasAborted = installHungNetwork();
+
+  mock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    const { pending } = dispatchFetch("https://pi.test/", { mode: "navigate" });
+    await flushMicrotasks();
+    mock.timers.tick(8000);
+    const response = await pending;
+
+    assert.equal(wasAborted(), true);
+    assert.equal(shellServed, true, "the cached shell must beat the offline page");
+    assert.match(await response.text(), /<title>Pi Web<\/title>/);
+  } finally {
+    mock.timers.reset();
+  }
+});
+
+test("a successful navigation is cached for the stalled-navigation fallback", async () => {
+  let putRequest;
+  let putResponse;
+  globalThis.caches = {
+    match: async () => undefined,
+    open: async () => ({
+      put: async (request, response) => {
+        putRequest = request;
+        putResponse = response;
+      },
+    }),
+  };
+  globalThis.fetch = async () => {
+    const response = new Response("<!doctype html><title>Pi Web</title>", {
+      status: 200,
+      headers: { "Content-Type": "text/html" },
+    });
+    Object.defineProperty(response, "type", { value: "basic" });
+    return response;
+  };
+
+  const { pending, background } = dispatchFetch("https://pi.test/", { mode: "navigate" });
+  const response = await pending;
+
+  assert.equal(await response.text(), "<!doctype html><title>Pi Web</title>");
+
+  await flushMicrotasks();
+  assert.equal(putRequest.url, "https://pi.test/", "the write must not block the response");
+  assert.equal(await putResponse.text(), "<!doctype html><title>Pi Web</title>");
+  assert.equal(background.length, 1, "the write must be kept alive with waitUntil");
+});
+
 test("a stalled static asset request is bounded as well", async () => {
   installOfflineStub();
   const wasAborted = installHungNetwork();

@@ -1,6 +1,14 @@
 const CACHE_PREFIX = "pi-web";
 const CACHE_VERSION = new URL(self.location.href).searchParams.get("v") || "dev";
-const STATIC_CACHE = `${CACHE_PREFIX}-static-${CACHE_VERSION}`;
+// Next.js chunk names are content-hashed, so an entry in the immutable cache
+// is always fresh for the deploy that built it. One cache shared across app
+// versions: an upgrade misses only the new chunks, everything the previous
+// shell already cached loads instantly, and those chunks keep serving the
+// cached shell below when a congested tunnel stalls the document request.
+const STATIC_CACHE = `${CACHE_PREFIX}-static`;
+// Per app version: the non-hashed precache (offline page, icons) plus the
+// cached page shells, dropped when the next version activates.
+const RUNTIME_CACHE = `${CACHE_PREFIX}-runtime-${CACHE_VERSION}`;
 const OFFLINE_URL = "/offline.html";
 const PRECACHE_URLS = [
   OFFLINE_URL,
@@ -17,7 +25,7 @@ const ASSET_TIMEOUT_MS = 8000;
 self.addEventListener("install", (event) => {
   event.waitUntil(
     caches
-      .open(STATIC_CACHE)
+      .open(RUNTIME_CACHE)
       .then((cache) => cache.addAll(PRECACHE_URLS))
       .then(() => self.skipWaiting()),
   );
@@ -30,7 +38,9 @@ self.addEventListener("activate", (event) => {
       .then((keys) =>
         Promise.all(
           keys
-            .filter((key) => key.startsWith(`${CACHE_PREFIX}-`) && key !== STATIC_CACHE)
+            .filter((key) =>
+              key.startsWith(`${CACHE_PREFIX}-`) && key !== STATIC_CACHE && key !== RUNTIME_CACHE
+            )
             .map((key) => caches.delete(key)),
         ),
       )
@@ -54,20 +64,53 @@ self.addEventListener("fetch", (event) => {
 
   if (request.mode === "navigate") {
     event.respondWith(
-      fetchWithTimeout(request, NAVIGATION_TIMEOUT_MS).catch(async () => {
-        const fallback = await caches.match(OFFLINE_URL);
-        return fallback ?? Response.error();
-      }),
+      fetchWithTimeout(request, NAVIGATION_TIMEOUT_MS).then(
+        async (response) => {
+          if (response.ok && response.type === "basic") {
+            // Keep this version's shell for the catch below, so a stalled
+            // document request can open instantly from cache. Deliberately
+            // NOT awaited before returning the response (Cache Storage I/O
+            // must not hold the page behind it, see cacheFirst).
+            const copy = response.clone();
+            event.waitUntil(
+              caches
+                .open(RUNTIME_CACHE)
+                .then((cache) => cache.put(request, copy))
+                .catch(() => {
+                  // A failed write only costs one cached-shell miss later.
+                }),
+            );
+          }
+          return response;
+        },
+        async () => {
+          // Stalled or offline: this version's cached shell first — its
+          // chunks live in the shared immutable cache — then the offline page.
+          let shell;
+          try {
+            shell = await caches
+              .open(RUNTIME_CACHE)
+              .then((cache) => cache.match(request));
+          } catch {
+            // The cache may be unavailable; the offline page is the last resort.
+          }
+          if (shell) return shell;
+          const fallback = await caches.match(OFFLINE_URL);
+          return fallback ?? Response.error();
+        },
+      ),
     );
     return;
   }
 
+  const isPreCached = PRECACHE_URLS.includes(url.pathname);
   const isStaticAsset =
-    url.pathname.startsWith("/_next/static/") ||
-    PRECACHE_URLS.includes(url.pathname);
+    url.pathname.startsWith("/_next/static/") || isPreCached;
 
   if (isStaticAsset) {
-    event.respondWith(cacheFirst(request, event));
+    event.respondWith(
+      cacheFirst(request, event, isPreCached ? RUNTIME_CACHE : STATIC_CACHE),
+    );
   }
 });
 
@@ -178,7 +221,7 @@ async function fetchWithTimeout(request, timeoutMs) {
   }
 }
 
-async function cacheFirst(request, event) {
+async function cacheFirst(request, event, cacheName) {
   const cached = await caches.match(request);
   if (cached) return cached;
 
@@ -186,17 +229,16 @@ async function cacheFirst(request, event) {
   if (response.ok && response.type === "basic") {
     // Deliberately NOT awaited before returning the response.
     //
-    // The SW script URL is versioned (?v=<app version>), so every upgrade
-    // starts a fresh cache: the first load after an upgrade misses on every
-    // chunk and writes them all at once. Awaiting each write here held every
-    // response behind Cache Storage I/O, which stalled navigations past
-    // NAVIGATION_TIMEOUT_MS — the browser showed the offline page while the
-    // local server was perfectly healthy. waitUntil keeps this worker alive
-    // until the write finishes without blocking the response.
+    // Cache Storage I/O must not hold responses: the first load after a
+    // deploy misses on every new chunk and writes them all at once, and
+    // awaiting each write stalled navigations past NAVIGATION_TIMEOUT_MS —
+    // the browser showed the offline page while the local server was
+    // perfectly healthy. waitUntil keeps this worker alive until the write
+    // finishes without blocking the response.
     const copy = response.clone();
     event.waitUntil(
       caches
-        .open(STATIC_CACHE)
+        .open(cacheName)
         .then((cache) => cache.put(request, copy))
         .catch(() => {
           // A failed write only costs one network re-fetch next time.
