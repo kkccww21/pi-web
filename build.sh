@@ -54,7 +54,7 @@ fi
 # 构建/运行默认用 bun（JSC 堆比 V8 省内存；NODE_OPTIONS 对 Bun 无效），
 # 但必须是当前最新版本 BUN_VERSION；缺失或版本不符则回退 node。
 # 升级后更新这个常量到新版号（https://github.com/oven-sh/bun/releases）。
-BUN_VERSION=1.4.5
+BUN_VERSION=1.5.0
 HAVE_BUN=0
 if command -v bun >/dev/null 2>&1; then
   BUN_INSTALLED=$(bun --version)
