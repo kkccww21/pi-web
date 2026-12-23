@@ -6,7 +6,7 @@ import {
 import { closeSync, type Dirent, fstatSync, openSync, readSync, statSync } from "fs";
 import { open, readdir } from "fs/promises";
 import { isAbsolute, join, normalize as normalizePath, relative, resolve as resolvePath, sep } from "path";
-import type { AgentMessage, ImageContent, SessionEntry, SessionHeader, SessionInfo, SessionContext } from "./types";
+import type { AgentMessage, SessionEntry, SessionHeader, SessionInfo, SessionContext, SourceImageContent } from "./types";
 import { normalizeToolCalls } from "./normalize";
 import { withoutMessageSignatures } from "./message-signatures";
 import { getThinkingPreview, getTurnAnchors, type TurnAnchorMessage } from "./message-display";
@@ -21,6 +21,7 @@ import { readSideRelation } from "./side-session";
 import { checkSessionMembership, listSessionsIncremental, scanSessionFileInfo, type ScannedSessionInfo } from "./session-list-scanner";
 import { SESSION_ID_PATTERN } from "./session-ui-state-shared";
 import { isRecord } from "./is-record";
+import { base64DecodedBytes } from "./image-content";
 
 export { getAgentDir };
 
@@ -673,7 +674,7 @@ export function readSessionHeader(filePath: string): SessionHeader | null {
 
 export function getSessionEntries(filePath: string): SessionEntry[] {
   const entries = openSessionManager(filePath).getEntries();
-  return entries as unknown as SessionEntry[];
+  return entries;
 }
 
 const SESSION_ENTRY_SCAN_CHUNK_BYTES = 1024 * 1024;
@@ -748,7 +749,7 @@ function matchSessionEntryLine(
   }
 }
 
-export function getLatestModelChange(entries: SessionEntry[]): SessionContext["model"] {
+export function getLatestModelChange(entries: readonly SessionEntry[]): SessionContext["model"] {
   for (let i = entries.length - 1; i >= 0; i--) {
     const entry = entries[i];
     if (entry.type === "model_change") {
@@ -758,7 +759,7 @@ export function getLatestModelChange(entries: SessionEntry[]): SessionContext["m
   return null;
 }
 
-export function getSessionSettings(entries: SessionEntry[], leafId?: string | null): Pick<SessionContext, "thinkingLevel" | "model"> {
+export function getSessionSettings(entries: readonly SessionEntry[], leafId?: string | null): Pick<SessionContext, "thinkingLevel" | "model"> {
   if (leafId === null) return { thinkingLevel: "off", model: null };
   const branch = sliceActiveBranch(entries, leafId ?? null, entries.length);
   let thinkingLevel: string | undefined;
@@ -786,14 +787,15 @@ export function getSessionSettings(entries: SessionEntry[], leafId?: string | nu
 export interface BuildSessionContextOptions {
   deferThinking?: boolean;
   deferToolResultImages?: boolean;
+  deferUploads?: boolean;
   tail?: number;
   excludeLeaf?: boolean;
-  /** Session id used to build lazy URLs for historical tool-result images. */
+  /** Session id used to build lazy URLs for historical images. */
   sessionId?: string;
 }
 
 export function buildSessionContext(
-  entries: SessionEntry[],
+  entries: readonly SessionEntry[],
   leafId?: string | null,
   options: BuildSessionContextOptions = {},
 ): SessionContext {
@@ -855,7 +857,7 @@ function turnAnchorShape(entry: SessionEntry): TurnAnchorMessage | null {
  * the chat has no reply above its first message, so it shows that turn as the
  * page's leading segment, like a turn whose anchor is on the page above.
  */
-function countTurnsBefore(entries: SessionEntry[], page: SessionEntry[]): number {
+function countTurnsBefore(entries: readonly SessionEntry[], page: readonly SessionEntry[]): number {
   const byId = new Map<string, SessionEntry>();
   for (const e of entries) byId.set(e.id, e);
   const above: TurnAnchorMessage[] = [];
@@ -907,11 +909,11 @@ const rawWindowCap = (tail: number) => Math.max(MIN_RAW_WINDOW_ENTRIES, tail * 6
  * of the active branch — older history is loaded on demand via pagination.
  */
 export function sliceActiveBranch(
-  entries: SessionEntry[],
+  entries: readonly SessionEntry[],
   leafId: string | null,
   tail: number,
   excludeLeaf = false,
-): SessionEntry[] {
+): readonly SessionEntry[] {
   if (tail <= 0) return entries;
   const byId = new Map<string, SessionEntry>();
   for (const e of entries) byId.set(e.id, e);
@@ -953,16 +955,17 @@ function base64ImageInfo(block: unknown): { bytes: number; mime?: string } | nul
   }
   if (!data) return null;
 
-  const padding = data.endsWith("==") ? 2 : data.endsWith("=") ? 1 : 0;
-  return { bytes: Math.max(0, Math.floor(data.length * 3 / 4) - padding), mime };
+  return { bytes: base64DecodedBytes(data), mime };
 }
 
-function deferToolResultBase64Images(
+function deferHistoryImages(
   message: AgentMessage,
   sessionId: string | undefined,
   entryId: string,
 ): AgentMessage {
-  if (message.role !== "toolResult") return message;
+  if (message.role !== "toolResult" && message.role !== "user") return message;
+  if (typeof message.content === "string") return message;
+  const endpoint = message.role === "user" ? "user-image" : "tool-result-image";
 
   let omitted = 0;
   let bytes = 0;
@@ -971,8 +974,7 @@ function deferToolResultBase64Images(
     const image = base64ImageInfo(block);
     if (!image) return [block];
 
-    // Keep the initial history response small, but preserve an image block that
-    // the browser can load only when its collapsed tool result is expanded.
+    // The original block index must match the raw entry, including its text blocks.
     if (
       sessionId &&
       image.mime &&
@@ -980,14 +982,16 @@ function deferToolResultBase64Images(
       image.bytes > 0 &&
       image.bytes <= MAX_TOOL_RESULT_IMAGE_BYTES
     ) {
-      const source: ImageContent["source"] = {
+      const source: SourceImageContent["source"] = {
         type: "url",
         media_type: image.mime,
-        url: `/api/sessions/${encodeURIComponent(sessionId)}/entries/${encodeURIComponent(entryId)}/tool-result-image?blockIndex=${blockIndex}`,
+        ...(message.role === "user" ? { uploadBytes: image.bytes } : {}),
+        url: `/api/sessions/${encodeURIComponent(sessionId)}/entries/${encodeURIComponent(entryId)}/${endpoint}?blockIndex=${blockIndex}`,
       };
-      return [{ type: "image", source } satisfies ImageContent];
+      return [{ type: "image", source } satisfies SourceImageContent];
     }
 
+    if (message.role === "user") return [block];
     // Retain the old bounded fallback for callers that do not have a session id.
     omitted += 1;
     bytes += image.bytes;
@@ -1020,10 +1024,14 @@ function entryToUiMessage(
       // Transcript system messages carry the prompt and tool loadout (Pi >= 0.86).
       // They are provider input, not conversation, so they never render.
       if (entry.message.role === "system") return null;
+      // pi stores summaries as entries of their own (below); `appendMessage()` takes no summary message.
+      if (entry.message.role === "branchSummary" || entry.message.role === "compactionSummary") return null;
       const displayMessage = withoutMessageSignatures(entry.message);
-      let message = options.deferToolResultImages
-        ? deferToolResultBase64Images(normalizeToolCalls(displayMessage), options.sessionId, entry.id)
-        : normalizeToolCalls(displayMessage);
+      let message = normalizeToolCalls(displayMessage);
+      if ((message.role === "user" && options.deferUploads) ||
+          (message.role === "toolResult" && options.deferToolResultImages)) {
+        message = deferHistoryImages(message, options.sessionId, entry.id);
+      }
       const legacyContent = message.role === "assistant" ? (message as { content: unknown }).content : undefined;
       if (typeof legacyContent === "string") {
         message = { ...message, content: [{ type: "text", text: legacyContent }] } as AgentMessage;

@@ -34,7 +34,8 @@ merge. Verify with the marker grep plus the noted test.
 
 | File | Hunk | Verify |
 | --- | --- | --- |
-| `lib/rpc-manager.ts` | two `FORK(empty-toolcall)` hooks: file repair in `startRpcSession`, in-memory repair before every prompt | `lib/session-sanitizer.test.mjs` |
+| `lib/rpc-manager.ts` | `FORK(empty-toolcall)`: session-file repair in `startRpcSession` | `lib/session-sanitizer.test.mjs` |
+| `lib/agent-session-wrapper.ts` | `FORK(empty-toolcall)`: in-memory transcript repair before every prompt (upstream moved the wrapper class here) | `lib/session-sanitizer.test.mjs` |
 | `lib/pi-types.ts` | `agent.state.messages?` read-only mirror the sanitizer heals | typecheck (`tsc --noEmit`) |
 | `lib/pi-sdk-internals.ts` | `FORK(bun)`: `findPackageJson` falls back to a `node_modules` walk when Node's `findPackageJSON` is absent (bun); `FORK(llama)`: `llamaCppExtension` loads just the provider for model listing | `lib/pi-sdk-internals.test.mjs`; under bun the `builtin:llama.cpp` "findPackageJSON is not a function" popup is the regression signal |
 | `public/sw.js` (+ `.test.mjs`) | `FORK(pwa)`: versioned runtime cache plus shared immutable static cache | `public/sw.test.mjs` |

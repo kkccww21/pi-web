@@ -1,11 +1,10 @@
 import { NextResponse } from "next/server";
 import { getRpcSession } from "@/lib/rpc-manager";
 import { getSessionSettings, openSessionManager, resolveSessionPath } from "@/lib/session-reader";
-import { computeSessionStats, MAX_SESSION_STATS_IDS, type SessionUsageSummary } from "@/lib/session-stats";
+import { computeSessionStats, MAX_SESSION_STATS_IDS, SESSION_STATS_BATCH_SIZE, type SessionUsageSummary } from "@/lib/session-stats";
 import { computeSessionTotalActiveMs } from "@/lib/session-timing";
 import { sideOwnEntries } from "@/lib/side-session";
 import { NO_STORE, readSessionIdsRequest } from "@/lib/session-ids-request";
-import type { SessionEntry } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
@@ -43,13 +42,13 @@ async function readSummary(id: string): Promise<SessionUsageSummary | null> {
   if (cached && cached.entryCount === entries.length && cached.lastEntryId === lastEntryId && cached.leafId === leafId) return cached.summary;
 
   const ownEntries = sideOwnEntries(entries);
-  const stats = computeSessionStats(ownEntries as unknown as SessionEntry[]);
+  const stats = computeSessionStats(ownEntries);
   const summary: SessionUsageSummary = {
     tokens: stats.tokens,
     cost: stats.cost,
     toolCalls: stats.toolCalls,
     totalActiveMs: computeSessionTotalActiveMs(ownEntries as typeof entries),
-    ...getSessionSettings(entries as unknown as SessionEntry[], leafId),
+    ...getSessionSettings(entries, leafId),
   };
   summaries.set(sm, { entryCount: entries.length, lastEntryId, leafId, summary });
   return summary;
@@ -57,17 +56,22 @@ async function readSummary(id: string): Promise<SessionUsageSummary | null> {
 
 // POST /api/sessions/stats - body { ids: string[] } (at most MAX_SESSION_STATS_IDS).
 // Answers { stats: { [id]: SessionUsageSummary } }; an id not found is left out.
+// Long requests yield between SESSION_STATS_BATCH_SIZE groups so other routes can run.
 export async function POST(req: Request) {
   const ids = await readSessionIdsRequest(req, MAX_SESSION_STATS_IDS);
   if (ids instanceof Response) return ids;
 
   const stats: Record<string, SessionUsageSummary> = {};
-  for (const id of new Set(ids)) {
+  const uniqueIds = [...new Set(ids)];
+  for (const [index, id] of uniqueIds.entries()) {
     try {
       const summary = await readSummary(id);
       if (summary) stats[id] = summary;
     } catch {
       // Malformed or concurrently removed session: leave it out.
+    }
+    if ((index + 1) % SESSION_STATS_BATCH_SIZE === 0 && index + 1 < uniqueIds.length) {
+      await new Promise<void>((resolve) => setImmediate(resolve));
     }
   }
   return NextResponse.json({ stats }, { headers: NO_STORE });

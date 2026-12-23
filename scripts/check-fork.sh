@@ -26,8 +26,8 @@ check "session sanitizer"   lib/session-sanitizer.ts
 check "sanitizer tests"     lib/session-sanitizer.test.mjs
 
 echo "== FORK markers in shared files"
-check "rpc-manager prompt hook"   lib/rpc-manager.ts "FORK(empty-toolcall)"
 check "rpc-manager start hook"    lib/rpc-manager.ts "sanitizeSessionFile("
+check "wrapper prompt hook"       lib/agent-session-wrapper.ts "FORK(empty-toolcall)"
 check "pi-types messages mirror"  lib/pi-types.ts     "FORK(empty-toolcall)"
 check "sdk internals bun fallback" lib/pi-sdk-internals.ts "FORK(bun)"
 check "sdk internals llama"       lib/pi-sdk-internals.ts "FORK(llama)"

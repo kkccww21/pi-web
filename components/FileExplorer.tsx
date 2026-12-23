@@ -2,8 +2,8 @@
 
 import { createContext, forwardRef, useContext, useState, useCallback, useEffect, useImperativeHandle, useMemo, useRef } from "react";
 import { getFileIcon, FolderIcon } from "./FileIcons";
-import { DownloadIcon, FolderOpenIcon, FolderPlusIcon, MentionIcon, MoreIcon, PencilIcon, TrashIcon } from "./SidebarIcons";
-import { SidebarMenu, SidebarMenuQuestion, type SidebarMenuAnchor, type SidebarMenuItem } from "./SidebarMenu";
+import { CopyIcon, DownloadIcon, FolderOpenIcon, FolderPlusIcon, MentionIcon, MentionPathIcon, MoreIcon, PencilIcon, TrashIcon } from "./SidebarIcons";
+import { SidebarMenu, SidebarMenuQuestion, type SidebarMenuAnchor, type SidebarMenuItem, type SidebarMenuSelectEvent } from "./SidebarMenu";
 import {
   encodeFilePathForApi,
   getFileDirectory,
@@ -36,8 +36,9 @@ import { createExpandedPathsMemory } from "@/lib/file-tree-expansion";
 import { loadChangesViewMode, saveChangesViewMode, type ChangesViewMode } from "@/lib/sidebar-prefs";
 import { droppedItems } from "@/hooks/useDragDrop";
 import { useI18n } from "@/hooks/useI18n";
-import type { Translate } from "@/lib/i18n/types";
+import type { MessageKey, Translate } from "@/lib/i18n/types";
 import { errorMessage } from "@/lib/errors";
+import { copyText } from "@/lib/clipboard";
 import { buildAtMentionText } from "@/lib/file-fuzzy";
 import { createFolder, deleteFileEntry, FILE_ENTRY_DRAG_MIME, fileEntryDragData, moveFileEntry } from "@/lib/file-manage-client";
 /** Why a listed entry is normally left out; only listings with `hidden=1` report it. */
@@ -140,6 +141,107 @@ interface FileManageApi {
 }
 
 const FileManageContext = createContext<FileManageApi | null>(null);
+
+export interface BuildFileMenuItemsOptions {
+  node: Pick<FileNode, "name" | "fullPath" | "isDir">;
+  cwd: string;
+  t: Translate;
+  onAtMention?: (relativePath: string, isDir: boolean) => void;
+  onCopyPath: (fullPath: string) => void;
+  onDownload: (node: Pick<FileNode, "name" | "fullPath">) => void;
+  fileManager?: { label: string; reveal: (path: string) => Promise<string | null> } | null;
+  onRevealFailure: (failure: string) => void;
+  onRename: (fullPath: string) => void;
+  onNewFolder: (fullPath: string) => void;
+  onDelete: (event: SidebarMenuSelectEvent) => void;
+}
+
+// The session rows' menu, with a file's actions: what is done to the entry
+// first, then where it is and what it is called, Delete last in red.
+export function buildFileMenuItems({
+  node,
+  cwd,
+  t,
+  onAtMention,
+  onCopyPath,
+  onDownload,
+  fileManager,
+  onRevealFailure,
+  onRename,
+  onNewFolder,
+  onDelete,
+}: BuildFileMenuItemsOptions): SidebarMenuItem[] {
+  const items: SidebarMenuItem[] = [];
+  if (onAtMention) {
+    items.push({
+      type: "item",
+      id: "mention",
+      label: t("files.insertPath"),
+      icon: <MentionIcon size={14} />,
+      onSelect: () => onAtMention(getRelativeFilePath(node.fullPath, cwd), node.isDir),
+    });
+  }
+  items.push({
+    type: "item",
+    id: "copy-path",
+    label: t("files.copyPath"),
+    icon: <CopyIcon />,
+    shortcut: "C",
+    onSelect: () => onCopyPath(node.fullPath),
+  });
+  if (!node.isDir) {
+    items.push({
+      type: "item",
+      id: "download",
+      label: t("files.downloadItem"),
+      icon: <DownloadIcon />,
+      onSelect: () => onDownload(node),
+    });
+  }
+  if (fileManager) {
+    items.push({
+      type: "item",
+      id: "reveal",
+      label: fileManager.label,
+      icon: <FolderOpenIcon />,
+      onSelect: () => {
+        void fileManager.reveal(node.fullPath).then((failure) => {
+          if (failure) onRevealFailure(failure);
+        });
+      },
+    });
+  }
+  if (items.length > 0) items.push({ type: "separator", id: "separator-edit" });
+  items.push({
+    type: "item",
+    id: "rename",
+    label: t("files.rename"),
+    icon: <PencilIcon />,
+    shortcut: "R",
+    onSelect: () => onRename(node.fullPath),
+  });
+  if (node.isDir) {
+    items.push({
+      type: "item",
+      id: "new-folder",
+      label: t("files.newFolder"),
+      icon: <FolderPlusIcon />,
+      shortcut: "N",
+      onSelect: () => onNewFolder(node.fullPath),
+    });
+  }
+  items.push({ type: "separator", id: "separator-delete" });
+  items.push({
+    type: "item",
+    id: "delete",
+    label: `${t("files.delete")}…`,
+    icon: <TrashIcon />,
+    shortcut: "D",
+    danger: true,
+    onSelect: onDelete,
+  });
+  return items;
+}
 
 // A folder hovered this long during a drag opens, so a deep target is reachable.
 const DRAG_EXPAND_DELAY_MS = 600;
@@ -272,7 +374,7 @@ async function fetchGitStatus(cwd: string, signal: AbortSignal): Promise<GitStat
   return res.json() as Promise<GitStatusResponse>;
 }
 
-const GIT_STATUS_KEYS: Record<GitFileStatusKind, string> = {
+const GIT_STATUS_KEYS: Record<GitFileStatusKind, MessageKey> = {
   modified: "files.modified",
   added: "files.added",
   deleted: "files.deleted",
@@ -282,12 +384,12 @@ const GIT_STATUS_KEYS: Record<GitFileStatusKind, string> = {
 };
 
 const GIT_STATUS_COLORS: Record<GitFileStatusKind, string> = {
-  modified: "#d6a84b",
-  added: "#4ade80",
-  deleted: "#f87171",
+  modified: "var(--warning)",
+  added: "var(--success)",
+  deleted: "var(--danger)",
   renamed: "#60a5fa",
-  untracked: "#4ade80",
-  conflict: "#f87171",
+  untracked: "var(--success)",
+  conflict: "var(--danger)",
 };
 
 function GitStatusBadge({ status, t }: { status: GitFileStatus; t: Translate }) {
@@ -503,7 +605,7 @@ export function TreeNode({
         } : undefined}
         draggable={Boolean(manage) && !renaming}
         onDragStart={manage ? (event) => {
-          // Dropped onto the composer, it becomes an @ mention (useDragDrop).
+          // Dropped onto the composer, it becomes a mention (useDragDrop).
           const mention = buildAtMentionText(getRelativeFilePath(node.fullPath, cwd), node.isDir);
           event.dataTransfer.setData(FILE_ENTRY_DRAG_MIME, fileEntryDragData(node.fullPath, mention));
           event.dataTransfer.setData("text/plain", mention);
@@ -635,7 +737,7 @@ export function TreeNode({
               justifyContent: "center",
             }}
           >
-            <span style={{ width: 6, height: 6, borderRadius: "50%", background: "#d6a84b" }} />
+            <span style={{ width: 6, height: 6, borderRadius: "50%", background: "var(--warning)" }} />
           </span>
         )}
         </span>
@@ -651,7 +753,7 @@ export function TreeNode({
             {onAtMention && !manage?.mobile && (
               <button
                 type="button"
-                className="file-tree-action file-tree-quick-action"
+                className="file-tree-action file-tree-wide-action file-tree-quick-action"
                 onClick={(e) => {
                   e.stopPropagation();
                   onAtMention(getRelativeFilePath(node.fullPath, cwd), node.isDir);
@@ -659,7 +761,7 @@ export function TreeNode({
                 title={t("files.insertPath")}
                 aria-label={t("files.insertPath")}
               >
-                <MentionIcon size={13} />
+                <MentionPathIcon />
               </button>
             )}
             {manage && (
@@ -698,7 +800,7 @@ export function TreeNode({
         >
           <span style={{ wordBreak: "break-all" }}>{t("files.outsideLink", { target: pendingLinkTarget })}</span>
           {node.outsideLinkEncloses && (
-            <span style={{ color: "#f59e0b" }}>{t("files.outsideLinkEncloses")}</span>
+            <span style={{ color: "var(--warning)" }}>{t("files.outsideLinkEncloses")}</span>
           )}
           <button
             type="button"
@@ -722,7 +824,7 @@ export function TreeNode({
             {t("files.allowOutsideLink")}
           </button>
           {allowLinkError && (
-            <span role="alert" style={{ color: "#f87171", wordBreak: "break-word" }}>{allowLinkError}</span>
+            <span role="alert" style={{ color: "var(--danger)", wordBreak: "break-word" }}>{allowLinkError}</span>
           )}
         </div>
       )}
@@ -757,7 +859,7 @@ export function TreeNode({
             </div>
           )}
           {loadError && (
-            <div role="alert" style={{ paddingLeft: 8 + (depth + 1) * 14, paddingRight: 8, paddingTop: 3, paddingBottom: 3, fontSize: 11, color: "#f87171", wordBreak: "break-word" }}>
+            <div role="alert" style={{ paddingLeft: 8 + (depth + 1) * 14, paddingRight: 8, paddingTop: 3, paddingBottom: 3, fontSize: 11, color: "var(--danger)", wordBreak: "break-word" }}>
               {loadError}
             </div>
           )}
@@ -858,7 +960,7 @@ function ChangeRow({
         <button
           type="button"
           // Its only action: shown without hover too, where there is none.
-          className="file-tree-action file-tree-change-mention"
+          className="file-tree-action file-tree-wide-action file-tree-change-mention"
           onClick={(e) => {
             e.stopPropagation();
             onAtMention(rel, false);
@@ -866,7 +968,7 @@ function ChangeRow({
           title={t("files.insertPath")}
           aria-label={t("files.insertPath")}
         >
-          <MentionIcon size={13} />
+          <MentionPathIcon />
         </button>
       )}
     </div>
@@ -1244,7 +1346,9 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
   askConflictRef.current = ({ directory, items, conflicts, nonReplaceable, notes }) => {
     const names = (list: string[]) => summarizeNames(list, (count) => t("files.moreNames", { count }));
     const message = [
-      t("files.conflictSummary", { count: conflicts.length, countSuffix: conflicts.length === 1 ? "" : "s", files: names(conflicts) }),
+      conflicts.length === 1
+        ? t("files.conflictSummaryOne", { files: names(conflicts) })
+        : t("files.conflictSummary", { count: conflicts.length, files: names(conflicts) }),
       ...(nonReplaceable.length > 0 ? [t("files.cannotReplace", { files: names(nonReplaceable) })] : []),
     ].join(" · ");
     notify({
@@ -1428,81 +1532,39 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
       .catch((failure) => notify({ message: errorMessage(failure) }));
   }, [notify, onEntryDeleted, t]);
 
-  // The session rows' menu, with a file's actions: what is done to the entry
-  // first, then where it is and what it is called, Delete last in red.
   const menuItems = useMemo<SidebarMenuItem[] | undefined>(() => {
     if (!menu) return undefined;
     const { node } = menu;
-    const items: SidebarMenuItem[] = [];
-    if (onAtMention) {
-      items.push({
-        type: "item",
-        id: "mention",
-        label: t("files.insertPath"),
-        icon: <MentionIcon size={14} />,
-        onSelect: () => onAtMention(getRelativeFilePath(node.fullPath, cwd), node.isDir),
-      });
-    }
-    if (!node.isDir) {
-      items.push({
-        type: "item",
-        id: "download",
-        label: t("files.downloadItem"),
-        icon: <DownloadIcon />,
-        onSelect: () => {
-          const link = document.createElement("a");
-          link.href = `/api/files/${encodeFilePathForApi(node.fullPath)}?type=download`;
-          link.download = node.name;
-          link.click();
-        },
-      });
-    }
-    if (fileManager) {
-      items.push({
-        type: "item",
-        id: "reveal",
-        label: fileManager.label,
-        icon: <FolderOpenIcon />,
-        onSelect: () => {
-          void fileManager.reveal(node.fullPath).then((failure) => {
-            if (failure) notify({ message: failure });
-          });
-        },
-      });
-    }
-    if (items.length > 0) items.push({ type: "separator", id: "separator-edit" });
-    items.push({
-      type: "item",
-      id: "rename",
-      label: t("files.rename"),
-      icon: <PencilIcon />,
-      shortcut: "R",
-      onSelect: () => { setCreatingIn(null); setRenamingPath(node.fullPath); },
-    });
-    if (node.isDir) {
-      items.push({
-        type: "item",
-        id: "new-folder",
-        label: t("files.newFolder"),
-        icon: <FolderPlusIcon />,
-        shortcut: "N",
-        onSelect: () => {
-          handleToggleExpanded(node.fullPath, true);
-          setRenamingPath(null);
-          setCreatingIn(node.fullPath);
-        },
-      });
-    }
-    items.push({ type: "separator", id: "separator-delete" });
-    items.push({
-      type: "item",
-      id: "delete",
-      label: `${t("files.delete")}…`,
-      icon: <TrashIcon />,
-      shortcut: "D",
-      danger: true,
+    return buildFileMenuItems({
+      node,
+      cwd,
+      t,
+      onAtMention,
+      onCopyPath: (fullPath) => {
+        void copyText(fullPath).then(
+          () => notify({ message: t("files.copiedPath") }),
+          (failure) => notify({ message: errorMessage(failure) }),
+        );
+      },
+      onDownload: (target) => {
+        const link = document.createElement("a");
+        link.href = `/api/files/${encodeFilePathForApi(target.fullPath)}?type=download`;
+        link.download = target.name;
+        link.click();
+      },
+      fileManager,
+      onRevealFailure: (failure) => notify({ message: failure }),
+      onRename: (fullPath) => {
+        setCreatingIn(null);
+        setRenamingPath(fullPath);
+      },
+      onNewFolder: (fullPath) => {
+        handleToggleExpanded(fullPath, true);
+        setRenamingPath(null);
+        setCreatingIn(fullPath);
+      },
       // As a session's Delete: Shift skips the question.
-      onSelect: ({ shiftKey, keepOpen }) => {
+      onDelete: ({ shiftKey, keepOpen }) => {
         if (shiftKey) {
           deleteNode(node);
           return;
@@ -1511,7 +1573,6 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
         setMenu((current) => (current ? { ...current, askDelete: true } : current));
       },
     });
-    return items;
   }, [cwd, deleteNode, fileManager, handleToggleExpanded, menu, notify, onAtMention, t]);
 
 
@@ -1777,7 +1838,7 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
         {hasSearchQuery && (
           <div style={{ paddingTop: 3 }}>
             {searchLoading && <div role="status" style={{ padding: "6px 2px", fontSize: 10, color: "var(--text-dim)" }}>{t("sidebar.searchingFiles")}</div>}
-            {!searchLoading && searchError && <div role="alert" style={{ padding: "6px 2px", fontSize: 10, color: "#f87171" }}>{t("i18n.networkError")}</div>}
+            {!searchLoading && searchError && <div role="alert" style={{ padding: "6px 2px", fontSize: 10, color: "var(--danger)" }}>{t("i18n.networkError")}</div>}
             {!searchLoading && !searchError && searchPaths.length === 0 && <div style={{ padding: "6px 2px", fontSize: 10, color: "var(--text-dim)" }}>{t("sidebar.noMatchingFiles")}</div>}
             {!searchLoading && !searchError && searchPaths.length > 0 && (
               <div>
@@ -1872,7 +1933,7 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
           {loading ? (
             <div style={{ padding: "8px 12px", fontSize: 11, color: "var(--text-dim)" }}>{t("files.loading")}</div>
           ) : error ? (
-            <div style={{ padding: "8px 12px", fontSize: 11, color: "#f87171" }}>{error}</div>
+            <div style={{ padding: "8px 12px", fontSize: 11, color: "var(--danger)" }}>{error}</div>
           ) : (
             <NewFolderRow directory={cwd} depth={0} />
           )}

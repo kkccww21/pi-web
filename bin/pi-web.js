@@ -24,7 +24,7 @@ const { getNextNodeArgs } = require("./pi-web-node-args");
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const { getServerRunner } = require("./pi-web-runtime");
 // eslint-disable-next-line @typescript-eslint/no-require-imports
-const { wireChildProcessLifecycle } = require("./process-lifecycle");
+const { ignoreClosedOutput, wireChildProcessLifecycle } = require("./process-lifecycle");
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const { rotatePreviewSecrets, getRotationWarning } = require("./rotate-preview-secrets");
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -75,6 +75,7 @@ function exitWhenIdle(code) {
 }
 
 function startServer({ port, hostname, openBrowser }) {
+  ignoreClosedOutput();
 
   const pkgDir = path.join(__dirname, "..");
   const nextDir = path.join(pkgDir, ".next");
@@ -125,11 +126,10 @@ function startServer({ port, hostname, openBrowser }) {
   const nextArgs = ["start", "-p", port];
   nextArgs.push("-H", hostname);
 
-  // bun is the default runtime, node the opt-in one (PI_WEB_RUNTIME=node).
-  // Bun runs next's JS entry directly with --bun (its shebang is node), which
-  // also avoids .bin symlink issues; node keeps the riscv64 flag handling.
   // FORK(bun): bun is the default runtime, node the opt-in one
-  // (PI_WEB_RUNTIME=node). See docs/agents/fork-merge.md.
+  // (PI_WEB_RUNTIME=node). Bun runs next's JS entry directly with --bun (its
+  // shebang is node), which also avoids .bin symlink issues; node keeps the
+  // riscv64 flag handling. See docs/agents/fork-merge.md.
   let runner;
   try {
     runner = getServerRunner();
@@ -142,8 +142,9 @@ function startServer({ port, hostname, openBrowser }) {
     : ["--bun", nextBin, ...nextArgs];
   const child = spawn(runner.command, childArgs, {
     cwd: pkgDir,
-    stdio: ["inherit", "pipe", "inherit"],
-    env: { ...process.env, PI_WEB_HOSTNAME: hostname },
+    stdio: ["inherit", "pipe", "inherit", "ipc"],
+    env: { ...process.env, PI_WEB_HOSTNAME: hostname, PI_WEB_LAUNCHER_IPC: "1" },
+    windowsHide: true,
   });
   wireChildProcessLifecycle(child);
 

@@ -28,7 +28,7 @@ export async function deleteFileEntry(source: string): Promise<void> {
 
 /**
  * What an explorer row carries while dragged, under its own type so a drop
- * tells it from a file or text from another app: its path, and the @ mention
+ * tells it from a file or text from another app: its path, and the mention
  * the composer inserts when it lands there.
  */
 export const FILE_ENTRY_DRAG_MIME = "application/x-pi-web-file";
@@ -42,7 +42,7 @@ interface DragSource {
   getData(format: string): string;
 }
 
-/** The dragged row's @ mention, or null when this drag is not an explorer row. */
+/** The dragged row's mention, or null when this drag is not an explorer row. */
 export function readFileEntryMention(dataTransfer: DragSource): string | null {
   if (!dataTransfer.types.includes(FILE_ENTRY_DRAG_MIME)) return null;
   try {
@@ -51,4 +51,33 @@ export function readFileEntryMention(dataTransfer: DragSource): string | null {
   } catch {
     return null;
   }
+}
+
+export type SaveTextFileResult =
+  | { ok: true; sha256: string }
+  | { ok: false; conflict: true }
+  | { ok: false; conflict: false; error: string };
+
+/**
+ * The file viewer's save (`?type=write`, ADR 0009): `base` is the hash of the
+ * bytes the editor started from. A conflict means the file changed on disk
+ * and nothing was written.
+ */
+export async function saveTextFile(filePath: string, text: string, base: string): Promise<SaveTextFileResult> {
+  let res: Response;
+  try {
+    res = await fetch(`/api/files/${encodeFilePathForApi(filePath)}?type=write`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text, base }),
+    });
+  } catch (error) {
+    return { ok: false, conflict: false, error: error instanceof Error ? error.message : String(error) };
+  }
+  const data = await res.json().catch(() => ({})) as { sha256?: string; error?: string };
+  if (res.status === 409) return { ok: false, conflict: true };
+  if (!res.ok || typeof data.sha256 !== "string") {
+    return { ok: false, conflict: false, error: data.error ?? `Request failed (HTTP ${res.status})` };
+  }
+  return { ok: true, sha256: data.sha256 };
 }

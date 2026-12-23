@@ -1,4 +1,4 @@
-import type { AgentMessage, AgentUsage, SessionContext, SessionEntry, SessionMessage } from "./types";
+import type { AgentMessage, AgentUsage, SessionContext, SessionEntry, SessionMessageEntry } from "./types";
 
 export interface SessionFileStats {
   userMessages: number;
@@ -18,6 +18,8 @@ export interface SessionFileStats {
 
 /** Most session ids one POST /api/sessions/stats takes; the agent switcher sends a larger family in batches. */
 export const MAX_SESSION_STATS_IDS = 200;
+/** Sessions the stats route reads before it yields the event loop to other requests. */
+export const SESSION_STATS_BATCH_SIZE = 20;
 
 /** One session's totals for the agent switcher (POST /api/sessions/stats). */
 export interface SessionUsageSummary {
@@ -52,7 +54,8 @@ function addUsage(stats: SessionFileStats, usage?: AgentUsage): void {
   stats.cost += usage.cost?.total ?? 0;
 }
 
-function addMessage(stats: SessionFileStats, message: SessionMessage): void {
+/** A session file's message as pi stores it, or one the page shows. */
+function addMessage(stats: SessionFileStats, message: SessionMessageEntry["message"] | AgentMessage): void {
   // Like the SDK, every message entry counts toward the total, including the
   // transcript system messages that hold the prompt and tool loadout.
   stats.totalMessages += 1;
@@ -125,7 +128,7 @@ export function mergeSessionStats(
  * summarized away, which is what made the UI token/cost counters appear to be
  * reset after compaction.
  */
-export function computeSessionStats(entries: SessionEntry[]): SessionFileStats {
+export function computeSessionStats(entries: readonly SessionEntry[]): SessionFileStats {
   const stats = emptyStats();
 
   for (const entry of entries) {

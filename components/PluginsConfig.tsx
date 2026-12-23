@@ -67,8 +67,8 @@ function packageKey(pkg: Pick<PluginPackageInfo, "source" | "scope">): string {
 
 /**
  * The packages a scope's group switch would change: those not already in the
- * requested state. Standalone extensions have no switch here, so they are
- * never included. Switching a group off also leaves out a filtered package:
+ * requested state. Standalone extensions switch one at a time in their own
+ * detail, so they are never included. Switching a group off also leaves out a filtered package:
  * disabling empties its resource lists and nothing keeps the filters, so that
  * stays a decision for its own switch.
  */
@@ -147,9 +147,9 @@ function findInstalledPackage(
 
 function statusColor(status: PluginPackageInfo["status"]): string {
   if (status === "loaded") return "var(--accent)";
-  if (status === "installed") return "#f59e0b";
+  if (status === "installed") return "var(--warning)";
   if (status === "disabled") return "var(--text-dim)";
-  return "#ef4444";
+  return "var(--danger)";
 }
 
 function ResourceList({ pkg }: { pkg: PluginPackageInfo }) {
@@ -369,7 +369,7 @@ function PackageDetail({
                   padding: "1px 5px",
                   borderRadius: 3,
                   background: "rgba(245,158,11,0.12)",
-                  color: "#d97706",
+                  color: "var(--warning)",
                 }}
               >
                 {t("i18n.filtered")}
@@ -484,7 +484,7 @@ function PackageDetail({
             )}
           </div>
           {updateError && (
-            <span style={{ fontSize: 12, color: "#ef4444" }}>{updateError}</span>
+            <span style={{ fontSize: 12, color: "var(--danger)" }}>{updateError}</span>
           )}
         </ConfigDetailGridRow>
         {/* The title is the source; npm:<name> already names the package. */}
@@ -515,12 +515,12 @@ function PackageDetail({
       )}
 
       {actionMessage && (
-        <div style={{ fontSize: 12, color: "#16a34a" }}>
+        <div style={{ fontSize: 12, color: "var(--success)" }}>
           {actionMessage}
         </div>
       )}
       {actionError && (
-        <div style={{ fontSize: 12, color: "#ef4444", whiteSpace: "pre-wrap" }}>
+        <div style={{ fontSize: 12, color: "var(--danger)", whiteSpace: "pre-wrap" }}>
           {actionError}
         </div>
       )}
@@ -528,18 +528,60 @@ function PackageDetail({
   );
 }
 
-function StandaloneExtensionDetail({ extension }: { extension: PluginStandaloneExtensionInfo }) {
+function StandaloneExtensionDetail({
+  extension,
+  busyKey,
+  actionError,
+  actionMessage,
+  sessionId,
+  onToggle,
+  onReloadSession,
+}: {
+  extension: PluginStandaloneExtensionInfo;
+  busyKey: string | null;
+  actionError: string | null;
+  actionMessage: string | null;
+  sessionId: string | null;
+  onToggle: (extension: PluginStandaloneExtensionInfo) => void;
+  onReloadSession: () => void;
+}) {
   const { t } = useI18n();
   const status = extension.enabled ? "loaded" : "disabled";
+  const busy = (busyKey?.endsWith(extensionKey(extension)) || busyKey?.startsWith("bulk:")) ?? false;
+  const reloadBusy = busyKey === "reload";
+  const reloadReasonId = useId();
 
   return (
     <ConfigDetailStack>
-      <ConfigDetailHeader>
-        <ConfigDetailHeaderInfo>
-          <ConfigScopeTag scope={extension.scope}>{scopeLabel(extension.scope, t)}</ConfigScopeTag>
-          <ConfigDetailTitle>{extension.name}</ConfigDetailTitle>
-        </ConfigDetailHeaderInfo>
-      </ConfigDetailHeader>
+      <div className="config-detail-heading">
+        <ConfigDetailHeader>
+          <ConfigDetailHeaderInfo>
+            <ConfigScopeTag scope={extension.scope}>{scopeLabel(extension.scope, t)}</ConfigScopeTag>
+            <ConfigDetailTitle>{extension.name}</ConfigDetailTitle>
+          </ConfigDetailHeaderInfo>
+          <ConfigDetailActions>
+            <ConfigButton
+              size="small"
+              onClick={onReloadSession}
+              disabled={!sessionId || reloadBusy || busy}
+              aria-describedby={sessionId ? undefined : reloadReasonId}
+            >
+              {reloadBusy ? t("i18n.reloading") : t("i18n.reloadSession")}
+            </ConfigButton>
+            <ConfigSwitch
+              checked={extension.enabled}
+              loading={busy || reloadBusy}
+              onChange={() => onToggle(extension)}
+              label={extension.enabled ? t("i18n.disableExtension") : t("i18n.enableExtension")}
+            />
+          </ConfigDetailActions>
+        </ConfigDetailHeader>
+        {!sessionId && (
+          <div id={reloadReasonId} className="config-detail-heading-note">
+            {t("i18n.openSessionToReload")}
+          </div>
+        )}
+      </div>
       <ConfigDetailGrid>
         <ConfigDetailGridRow
           label={t("i18n.status")}
@@ -552,6 +594,17 @@ function StandaloneExtensionDetail({ extension }: { extension: PluginStandaloneE
           {shortenPath(extension.path)}
         </ConfigDetailGridRow>
       </ConfigDetailGrid>
+
+      {actionMessage && (
+        <div style={{ fontSize: 12, color: "var(--success)" }}>
+          {actionMessage}
+        </div>
+      )}
+      {actionError && (
+        <div style={{ fontSize: 12, color: "var(--danger)", whiteSpace: "pre-wrap" }}>
+          {actionError}
+        </div>
+      )}
     </ConfigDetailStack>
   );
 }
@@ -759,6 +812,30 @@ export function PluginsConfig({
           });
         }
       }
+    } catch (err) {
+      setActionError(errorMessage(err));
+    } finally {
+      setBusyKey(null);
+    }
+  }, [cwd, t]);
+
+  // The package switch's flow for one standalone extension: the route writes
+  // pi's own `extensions` override, as `pi config` does, and the session is
+  // reloaded by hand.
+  const toggleExtension = useCallback(async (extension: PluginStandaloneExtensionInfo) => {
+    const action = extension.enabled ? "disable-extension" : "enable-extension";
+    setBusyKey(`${action}:${extensionKey(extension)}`);
+    setActionError(null);
+    setActionMessage(null);
+    setGroupStatus(null);
+    try {
+      const res = await fetch("/api/plugins", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action, path: extension.path, scope: extension.scope, cwd }),
+      });
+      setData(await readJsonOrThrow<PluginsResponse>(res));
+      setActionMessage(extension.enabled ? t("i18n.extensionDisabled") : t("i18n.extensionEnabled"));
     } catch (err) {
       setActionError(errorMessage(err));
     } finally {
@@ -1004,7 +1081,15 @@ export function PluginsConfig({
                 onInstall={installPlugin}
               />
             ) : loading ? null : selectedExtension ? (
-              <StandaloneExtensionDetail extension={selectedExtension} />
+              <StandaloneExtensionDetail
+                extension={selectedExtension}
+                busyKey={busyKey}
+                actionError={actionError}
+                actionMessage={actionMessage}
+                sessionId={sessionId}
+                onToggle={(extension) => void toggleExtension(extension)}
+                onReloadSession={reloadSession}
+              />
             ) : selectedPackage ? (
               <PackageDetail
                 key={packageKey(selectedPackage)}

@@ -18,7 +18,7 @@ import { projectNameOf } from "@/lib/session-tree";
 import type { SessionInfo, SubagentSessionStatus } from "@/lib/types";
 import { workspaceKeyOf } from "@/lib/workspace-memory";
 import { MCP_SESSION_STATE_KEYS } from "./mcp-config-helpers";
-import type { Translate } from "@/lib/i18n/types";
+import type { MessageKey, Translate } from "@/lib/i18n/types";
 import { isRecord } from "@/lib/is-record";
 
 /**
@@ -38,56 +38,56 @@ export const DEBUG_POLL_TIMEOUT_MS = 5000;
 
 // ── Keys chosen at run time (literal maps, so the translation tests find them) ──
 
-export const DEBUG_STREAM_STATE_KEYS: Record<DebugEventStreamState, string> = {
+export const DEBUG_STREAM_STATE_KEYS: Record<DebugEventStreamState, MessageKey> = {
   idle: "debug.stream.state.idle",
   connecting: "debug.stream.state.connecting",
   connected: "debug.stream.state.connected",
   retrying: "debug.stream.state.retrying",
 };
 
-export const DEBUG_STREAM_ERROR_KEYS: Record<"ready_timeout" | "startup_error" | "error" | "stale", string> = {
+export const DEBUG_STREAM_ERROR_KEYS: Record<"ready_timeout" | "startup_error" | "error" | "stale", MessageKey> = {
   ready_timeout: "debug.stream.error.readyTimeout",
   startup_error: "debug.stream.error.startup",
   error: "debug.stream.error.error",
   stale: "debug.stream.error.stale",
 };
 
-export const DEBUG_REATTACH_REASON_KEYS: Record<"visible" | "activity", string> = {
+export const DEBUG_REATTACH_REASON_KEYS: Record<"visible" | "activity", MessageKey> = {
   visible: "debug.stream.reattach.visible",
   activity: "debug.stream.reattach.activity",
 };
 
-export const DEBUG_SOURCE_KIND_KEYS: Record<DebugTrackedEventSourceKind, string> = {
+export const DEBUG_SOURCE_KIND_KEYS: Record<DebugTrackedEventSourceKind, MessageKey> = {
   agent: "debug.page.source.agent",
   "file-watch": "debug.page.source.fileWatch",
   terminal: "debug.page.source.terminal",
 };
 
-export const DEBUG_SOURCE_STATE_KEYS: Record<DebugTrackedEventSource["state"], string> = {
+export const DEBUG_SOURCE_STATE_KEYS: Record<DebugTrackedEventSource["state"], MessageKey> = {
   connecting: "debug.page.source.connecting",
   open: "debug.page.source.open",
 };
 
-export const DEBUG_LEASE_OUTCOME_KEYS: Record<"reply" | "unanswered" | "error", string> = {
+export const DEBUG_LEASE_OUTCOME_KEYS: Record<"reply" | "unanswered" | "error", MessageKey> = {
   reply: "debug.lease.outcome.reply",
   unanswered: "debug.lease.outcome.unanswered",
   error: "debug.lease.outcome.error",
 };
 
-export const DEBUG_SESSION_STATE_KEYS: Record<DebugSessionSummary["state"], string> = {
+export const DEBUG_SESSION_STATE_KEYS: Record<DebugSessionSummary["state"], MessageKey> = {
   alive: "debug.state.alive",
   closing: "debug.state.closing",
   none: "debug.state.none",
 };
 
-export const DEBUG_EXTENSIONS_KEYS: Record<DebugWrapperSnapshot["extensions"], string> = {
+export const DEBUG_EXTENSIONS_KEYS: Record<DebugWrapperSnapshot["extensions"], MessageKey> = {
   binding: "debug.server.extensions.binding",
   bound: "debug.server.extensions.bound",
   failed: "debug.server.extensions.failed",
   none: "debug.server.extensions.none",
 };
 
-export const DEBUG_POLL_FAILURE_KEYS: Record<DebugPollFailure["kind"], string> = {
+export const DEBUG_POLL_FAILURE_KEYS: Record<DebugPollFailure["kind"], MessageKey> = {
   timeout: "debug.poll.timeout",
   http: "debug.poll.http",
   network: "debug.poll.network",
@@ -95,7 +95,7 @@ export const DEBUG_POLL_FAILURE_KEYS: Record<DebugPollFailure["kind"], string> =
 };
 
 /** A subagent run's status: the agent switcher's words, and "unknown" for one the server could not read. */
-export const DEBUG_RUN_STATUS_KEYS: Record<SubagentSessionStatus | "unknown", string> = {
+export const DEBUG_RUN_STATUS_KEYS: Record<SubagentSessionStatus | "unknown", MessageKey> = {
   starting: "agentSwitcher.status.starting",
   queued: "agentSwitcher.status.queued",
   running: "agentSwitcher.status.running",
@@ -106,7 +106,7 @@ export const DEBUG_RUN_STATUS_KEYS: Record<SubagentSessionStatus | "unknown", st
   unknown: "debug.unknown",
 };
 
-export const DEBUG_CLOSE_REASON_KEYS: Record<DebugStreamCloseReason, string> = {
+export const DEBUG_CLOSE_REASON_KEYS: Record<DebugStreamCloseReason, MessageKey> = {
   released: "debug.stream.close.released",
   grace_end: "debug.stream.close.graceEnd",
   send_failed: "debug.stream.close.sendFailed",
@@ -121,7 +121,7 @@ export const DEBUG_CLOSE_REASON_KEYS: Record<DebugStreamCloseReason, string> = {
  * A code the panel shows (a server's string, a close reason): its word from one of the maps above,
  * else the code as it came, so a value newer than the map still reads as itself.
  */
-export function translateDebugCode(code: string, keys: Readonly<Record<string, string>>, t: Translate): string {
+export function translateDebugCode(code: string, keys: Readonly<Record<string, MessageKey>>, t: Translate): string {
   return Object.prototype.hasOwnProperty.call(keys, code) ? t(keys[code]) : code;
 }
 
@@ -542,7 +542,7 @@ export function holderGroupLabel(name: string, holders: readonly (string | null)
 /** What a session's status slot shows: awaiting input wins over running, as in the sidebar. */
 export type DebugStatusState = "running" | "awaiting" | "alive" | "closing" | "none" | "starting";
 
-export const DEBUG_STATUS_KEYS: Record<DebugStatusState, string> = {
+export const DEBUG_STATUS_KEYS: Record<DebugStatusState, MessageKey> = {
   running: "debug.overlay.running",
   awaiting: "debug.overlay.awaiting",
   alive: "debug.state.alive",
@@ -1074,54 +1074,4 @@ export function debugSessionTitle(summary: DebugSessionSummary, idleInMs: number
   }
   if (summary.starts > 1) parts.push(t("debug.overlay.starts", { count: summary.starts }));
   return parts.join(" · ");
-}
-
-// ── Keyboard ──
-
-interface EscapeEvent {
-  key: string;
-  defaultPrevented: boolean;
-  /** Set once a handler stopped it: React's handlers run from `document` too, before the panel's. */
-  cancelBubble?: boolean;
-  isComposing?: boolean;
-  keyCode?: number;
-}
-
-/**
- * Whether an Escape that reached `document` closes the panel: not one something nearer took
- * (a menu, ChatInput stopping a run: preventDefault; the sidebar's search clearing itself:
- * stopPropagation), not an IME's, and not while a dialog is open over the page. Taking it
- * (preventDefault) keeps the window's Stop shortcut from also stopping the run.
- */
-export function shouldCloseDebugPanelOnEscape(event: EscapeEvent, dialogOpen: boolean): boolean {
-  return event.key === "Escape"
-    && !event.defaultPrevented
-    && !event.cancelBubble
-    && !event.isComposing
-    && event.keyCode !== 229
-    && !dialogOpen;
-}
-
-/** The part of `document` the panel's Escape reads; tests hand over a stand-in. */
-export interface DebugEscapeDocument {
-  readonly activeElement: Element | null;
-  querySelector(selector: string): Element | null;
-}
-
-/**
- * The panel's Escape listener for `document`. `onClose` hears whether focus was inside the panel,
- * which leaves the page with it: the caller then gives focus back to the Debug button. Focus
- * anywhere else (the composer, the button itself) stays where it is.
- */
-export function createDebugPanelEscapeListener(
-  doc: DebugEscapeDocument,
-  panel: () => { contains(other: Element | null): boolean } | null,
-  onClose: (restoreFocus: boolean) => void,
-): (event: EscapeEvent & { preventDefault(): void }) => void {
-  return (event) => {
-    if (!shouldCloseDebugPanelOnEscape(event, doc.querySelector('[aria-modal="true"]') !== null)) return;
-    event.preventDefault();
-    const active = doc.activeElement;
-    onClose(Boolean(active && panel()?.contains(active)));
-  };
 }

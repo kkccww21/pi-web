@@ -17,7 +17,7 @@ import { isRecord } from "./is-record";
 export const SUBAGENT_META_TYPE = "pi-web:subagent";
 export const SUBAGENT_STATUS_TYPE = "pi-web:subagent-status";
 export const SUBAGENT_RESULT_TYPE = "pi-web:subagent-result";
-export const SUBAGENT_CONTROL_TOOL_NAMES = ["Agent", "get_subagent_result", "steer_subagent"] as const;
+export const SUBAGENT_CONTROL_TOOL_NAMES = ["Agent", "get_subagent_result", "steer_subagent", "stop_subagent"] as const;
 
 export type SubagentStatus = SubagentSessionStatus;
 export type SubagentCodemode = "inherit" | "on" | "off";
@@ -658,6 +658,11 @@ function subagentMetadataData(entries: readonly SessionEntry[]): ValidSubagentMe
   return data as ValidSubagentMetadataData;
 }
 
+/** The session that spawned this child, from its metadata entry. */
+export function readSubagentParentSessionId(entries: readonly SessionEntry[]): string | null {
+  return subagentMetadataData(entries)?.parentSessionId ?? null;
+}
+
 export function hasSubagentResourceSnapshot(entries: readonly SessionEntry[]): boolean {
   return entries.some((entry) =>
     entry.type === "custom"
@@ -976,12 +981,19 @@ export function scopeSubagentExtensions(names: readonly string[], packageRoots?:
       || extensionCandidateNames(described[index]).some((name) => wanted.has(name) && owners.get(name)?.size === 1)
     ));
     const kept = new Set(extensions.map((extension) => extension.path));
+    const dropped = new Set(base.extensions.map((extension) => extension.path).filter((path) => !kept.has(path)));
+    const errors = dropped.size === 0
+      ? base.errors
+      : base.errors.filter((error) => (
+          !dropped.has(error.path)
+          && ![...dropped].some((path) => error.error.endsWith(` conflicts with ${path}`))
+        ));
     const { runtime } = base;
     // Registrations queued by a dropped extension's factory would still reach the model runtime.
     runtime.pendingProviderRegistrations = runtime.pendingProviderRegistrations.filter((item) => kept.has(item.extensionPath));
     runtime.pendingNativeProviderRegistrations = runtime.pendingNativeProviderRegistrations.filter((item) => kept.has(item.extensionPath));
     runtime.pendingVirtualModelRegistrations = runtime.pendingVirtualModelRegistrations.filter((item) => kept.has(item.extensionPath));
-    return { ...base, extensions };
+    return { ...base, extensions, errors };
   };
 }
 

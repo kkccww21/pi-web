@@ -4,7 +4,6 @@ import { defaultUrlTransform, type Options as ReactMarkdownOptions } from "react
 import rehypeKatex from "rehype-katex";
 import rehypeRaw from "rehype-raw";
 import rehypeSanitize, { defaultSchema } from "rehype-sanitize";
-import remarkFrontmatter from "remark-frontmatter";
 import remarkGfm from "remark-gfm";
 import remarkCjkFriendly from "remark-cjk-friendly/parseOnly";
 import remarkMath from "remark-math";
@@ -38,6 +37,9 @@ const markdownSanitizeSchema = {
   protocols: {
     ...defaultSchema.protocols,
     href: [...(defaultSchema.protocols?.href ?? []), "file", ...appLinkSchemes],
+    // A drive-letter image becomes `file:///C:/…` (remarkWindowsFileLinks); the
+    // img renderers serve it through the file API, as they do `/abs/path.png`.
+    src: [...(defaultSchema.protocols?.src ?? []), "file"],
   },
   strip: [...(defaultSchema.strip || []), "iframe", "object", "style", "form"],
 };
@@ -48,8 +50,11 @@ const markdownSanitizeSchema = {
  * filter writes `href=""`, a link to Pi Web itself that the chat opens in a
  * new tab.
  */
-export function markdownAppUrlTransform(value: string): string | undefined {
+export function markdownAppUrlTransform(value: string, key?: string): string | undefined {
   if (appLinkPattern.test(value)) return value;
+  // An image's `file:` source needs no in-app file handler: the img renderers
+  // read it through the file API, like a relative or `/abs` source.
+  if (key === "src" && /^file:/i.test(value)) return value;
   const safe = defaultUrlTransform(value);
   return safe || !value ? safe : undefined;
 }
@@ -65,8 +70,8 @@ const BARE_FILE_LINE_HREF = /^[^\s/:?#]+\.[a-zA-Z0-9]+:\d+(?:[:-]\d+)?(?:[?#]|$)
  * in the app. The sanitizer lets the bare form through to this filter
  * (`rehypeProtectBareFileLinks`).
  */
-export function markdownUrlTransform(value: string): string | undefined {
-  return /^file:/i.test(value) || BARE_FILE_LINE_HREF.test(value) ? value : markdownAppUrlTransform(value);
+export function markdownUrlTransform(value: string, key?: string): string | undefined {
+  return /^file:/i.test(value) || BARE_FILE_LINE_HREF.test(value) ? value : markdownAppUrlTransform(value, key);
 }
 
 /** A link that leaves the page: it names a scheme or another host. */
@@ -160,11 +165,24 @@ function rewriteEscapedInlineCodeBackticks(line: string): string {
 // opening run is kept (no lookbehind, see AGENTS.md).
 const inlineCodeSpanPattern = /(^|[^`])(`+)(?!`)[^\n]*?[^`\n]\2(?!`)/g;
 
+// A line that opens a code fence, or closes one. A backtick fence has no backtick
+// after its marker: "```npm test``` runs it" starts with a code span. The second
+// one opens on a list marker's own line ("- ```js"), where the item's text starts.
+const codeFencePattern = /^ {0,3}(`{3,}(?!.*`)|~{3,})/;
+// Only the first marker may be indented: a nested marker follows the spaces after
+// the one before it, so a line of spaced markers ("*   *   *") backtracks linearly.
+const listItemFencePattern = /^( {0,3}(?:(?:[-+*]|\d{1,9}[.)]) {1,4})+)(`{3,}(?!.*`)|~{3,})/;
+
+/** Whether a line is indented less than a list item's text, which ends the item and a fence in it. */
+function leavesListItem(line: string, indent: number): boolean {
+  return line.trim() !== "" && !/^ *\t/.test(line) && line.search(/[^ ]/) < indent;
+}
+
 export function normalizeDisplayMath(markdown: string): string {
   const lineBreak = markdown.includes("\r\n") ? "\r\n" : "\n";
   const lines = markdown.split(/\r?\n/);
   const normalized: string[] = [];
-  let fence: { marker: string; size: number } | null = null;
+  let fence: { marker: string; size: number; indent: number } | null = null;
   let inlineCodeMarkerSize = 0;
   let rawCodeTag: string | null = null;
   const unmatchedDisplayMathUntil = new Map<string, number>();
@@ -178,12 +196,15 @@ export function normalizeDisplayMath(markdown: string): string {
       continue;
     }
 
-    const fenceMatch = line.match(/^ {0,3}(`{3,}|~{3,})/);
+    if (fence && leavesListItem(line, fence.indent)) fence = null;
+    const listItemFence: RegExpMatchArray | null = fence ? null : line.match(listItemFencePattern);
+    const fenceLine: string = line.slice(listItemFence?.[1].length ?? fence?.indent ?? 0);
+    const fenceMatch = fenceLine.match(codeFencePattern);
     if (fenceMatch) {
       const marker = fenceMatch[1][0];
       const size = fenceMatch[1].length;
-      if (!fence) fence = { marker, size };
-      else if (marker === fence.marker && size >= fence.size && /^[ \t]*$/.test(line.slice(fenceMatch[0].length))) fence = null;
+      if (!fence) fence = { marker, size, indent: listItemFence?.[1].length ?? 0 };
+      else if (marker === fence.marker && size >= fence.size && /^[ \t]*$/.test(fenceLine.slice(fenceMatch[0].length))) fence = null;
       inlineCodeMarkerSize = 0;
       normalized.push(line);
       continue;
@@ -223,7 +244,8 @@ export function normalizeDisplayMath(markdown: string): string {
       continue;
     }
 
-    const bracketDisplayOneLine = line.match(/^([ ]{0,3})\\\[[ \t]*(.+?)[ \t]*\\\][ \t]*$/);
+    const bracketLine = splitBlockquote(line);
+    const bracketDisplayOneLine = bracketLine.content.match(/^([ ]{0,3})\\\[[ \t]*(.+?)[ \t]*\\\][ \t]*$/);
     if (bracketDisplayOneLine) {
       const math = bracketDisplayOneLine[2].trim();
       if (math) {
@@ -233,39 +255,39 @@ export function normalizeDisplayMath(markdown: string): string {
         // mis-parse the fence pair: the opening `$$` turns into an empty math node
         // and the closing one swallows the rest of the document as math content.
         normalized.push(
-          `${bracketDisplayOneLine[1]}$$`,
-          `${bracketDisplayOneLine[1]}${math}`,
-          `${bracketDisplayOneLine[1]}$$`,
+          `${bracketLine.prefix}${bracketDisplayOneLine[1]}$$`,
+          `${bracketLine.prefix}${bracketDisplayOneLine[1]}${math}`,
+          `${bracketLine.prefix}${bracketDisplayOneLine[1]}$$`,
         );
         continue;
       }
     }
 
-    const looseBracketDisplayOneLine = line.match(/^([ ]{0,3})\[[ \t]*(.+?)[ \t]*\][ \t]*$/);
+    const looseBracketDisplayOneLine = bracketLine.content.match(/^([ ]{0,3})\[[ \t]*(.+?)[ \t]*\][ \t]*$/);
     if (looseBracketDisplayOneLine) {
       const math = looseBracketDisplayOneLine[2].trim();
       if (isLikelyMathExpression(math)) {
         normalized.push(
-          `${looseBracketDisplayOneLine[1]}$$`,
-          `${looseBracketDisplayOneLine[1]}${math}`,
-          `${looseBracketDisplayOneLine[1]}$$`,
+          `${bracketLine.prefix}${looseBracketDisplayOneLine[1]}$$`,
+          `${bracketLine.prefix}${looseBracketDisplayOneLine[1]}${math}`,
+          `${bracketLine.prefix}${looseBracketDisplayOneLine[1]}$$`,
         );
         continue;
       }
     }
 
-    const bracketDisplayStart = line.match(/^([ ]{0,3})\\\[[ \t]*$/);
+    const bracketDisplayStart = bracketLine.content.match(/^([ ]{0,3})\\\[[ \t]*$/);
     if (bracketDisplayStart) {
-      const closingIndex = findBracketDisplayClose(lines, index + 1);
+      const closingIndex = findBracketDisplayClose(lines, index + 1, bracketLine.prefix);
       if (closingIndex !== -1) {
         // Same lazy-continuation guard as above: indent content lines that sit at
         // column 0 so the block stays parseable when nested inside a list item.
         normalized.push(
-          `${bracketDisplayStart[1]}$$`,
+          `${bracketLine.prefix}${bracketDisplayStart[1]}$$`,
           ...lines.slice(index + 1, closingIndex).map((mathLine) =>
-            indentDisplayMathContent(mathLine, bracketDisplayStart[1]),
+            `${bracketLine.prefix}${indentDisplayMathContent(withoutBlockquotePrefix(mathLine, bracketLine.prefix), bracketDisplayStart[1])}`,
           ),
-          `${bracketDisplayStart[1]}$$`,
+          `${bracketLine.prefix}${bracketDisplayStart[1]}$$`,
         );
         index = closingIndex;
         continue;
@@ -427,9 +449,11 @@ function indentDisplayMathContent(line: string, indent: string): string {
   return `${indent.slice(leadingSpaces)}${line}`;
 }
 
-function findBracketDisplayClose(lines: string[], startIndex: number): number {
+function findBracketDisplayClose(lines: string[], startIndex: number, blockquotePrefix = ""): number {
   for (let index = startIndex; index < lines.length; index++) {
-    const line = lines[index];
+    const raw = lines[index];
+    if (blockquotePrefix && !raw.startsWith(blockquotePrefix)) return -1;
+    const line = blockquotePrefix ? raw.slice(blockquotePrefix.length) : raw;
     if (/^ {0,3}\\\][ \t]*$/.test(line)) return index;
 
     // Do not pair delimiters across another Markdown block boundary.
@@ -443,6 +467,16 @@ function findBracketDisplayClose(lines: string[], startIndex: number): number {
   }
 
   return -1;
+}
+
+/** Split a blockquote marker prefix (`> `, `> > `) from the line it precedes. */
+function splitBlockquote(line: string): { prefix: string; content: string } {
+  const match = line.match(/^((?: {0,3}>[ \t]?)+)(.*)$/);
+  return match ? { prefix: match[1], content: match[2] } : { prefix: "", content: line };
+}
+
+function withoutBlockquotePrefix(line: string, prefix: string): string {
+  return prefix && line.startsWith(prefix) ? line.slice(prefix.length) : line;
 }
 
 function updateInlineCodeMarker(line: string, initialMarkerSize: number): number {
@@ -471,10 +505,16 @@ function normalizeInlineLatexMath(line: string): string {
     /^\s{0,3}\[[^\]]+\]:/.test(line) ||
     /]\s*\(/.test(line) ||
     /<(?:!--|\/?[A-Za-z][^>]*>)/.test(line) ||
-    /\b(?:https?|file|mailto):/i.test(line) ||
-    /\b[A-Za-z]:\\/.test(line)
+    /\b(?:https?|file|mailto):/i.test(line)
   ) {
     return line;
+  }
+
+  if (/\b[A-Za-z]:\\/.test(line)) {
+    // A map such as \(F:\Sigma\to S^3\) is not a drive path. Check only
+    // outside paired math, retaining the delimiters so C:\(draft\) stays a path.
+    const outsideMath = replaceNotPrecededBy(line, "\\(", "\\", inlineLatexMathPattern, () => "\\( \\)");
+    if (/\b[A-Za-z]:\\/.test(outsideMath)) return line;
   }
 
   return replaceNotPrecededBy(line, "\\(", "\\", inlineLatexMathPattern, ([match, math]) =>
@@ -486,9 +526,6 @@ function isLikelyMathExpression(value: string): boolean {
   return /\\[A-Za-z]+/.test(value) && !/\b(?:https?|file|mailto):|\b[A-Za-z]:\\|^\\\\/i.test(value);
 }
 
-// Parse YAML frontmatter into a `yaml` node before the math/GFM plugins run, so
-// the raw metadata never leaks into the rendered output (without it, the opening
-// `---` becomes an <hr> and the closing `---` turns the YAML into a setext heading).
 // singleTilde:false requires ~~double~~ tildes for strikethrough. A single `~`
 // is the standard CJK numeric-range separator (e.g. "5~7U", "100~200倍"), and
 // GFM's default single-tilde strikethrough silently mangled such ranges (#385).
@@ -603,11 +640,12 @@ const remarkCurrencySafeMath: Plugin = function () {
 };
 
 // Drive letters otherwise look like unknown URL schemes to the sanitizer.
-// Rewrite only Markdown link destinations, before rehype and URL filtering.
+// Rewrite Markdown link, definition and image destinations, before rehype and
+// URL filtering (#1355, #2159).
 function remarkWindowsFileLinks() {
   return (tree: Root): void => {
     const walk = (node: Root | Content): void => {
-      if ((node.type === "link" || node.type === "definition") && /^\/?[A-Za-z]:\//.test(node.url)) {
+      if ((node.type === "link" || node.type === "definition" || node.type === "image") && /^\/?[A-Za-z]:\//.test(node.url)) {
         node.url = `file:///${node.url.replace(/^\//, "")}`;
       }
       if ("children" in node) node.children.forEach(walk);
@@ -616,8 +654,10 @@ function remarkWindowsFileLinks() {
   };
 }
 
+// No front matter: a chat message is not a file, and a reply opening with a
+// `---` line shows a rule over the rest, as pi's TUI does. Parsing front matter
+// here hid everything up to the next `---` line (#2011).
 export const markdownRemarkPlugins: ReactMarkdownOptions["remarkPlugins"] = [
-  [remarkFrontmatter, ["yaml"]],
   [remarkGfm, remarkGfmOptions],
   remarkCjkFriendly,
   remarkSplitAutolinkLiterals,
@@ -737,14 +777,10 @@ export const markdownTextLayoutRemarkPlugins: ReactMarkdownOptions["remarkPlugin
   ...(markdownRemarkPlugins ?? []),
   remarkTextLayout,
 ];
-export const markdownPreviewRemarkPlugins: ReactMarkdownOptions["remarkPlugins"] = [
-  [remarkFrontmatter, ["yaml"]],
-  [remarkGfm, remarkGfmOptions],
-  remarkCjkFriendly,
-  remarkSplitAutolinkLiterals,
-  remarkCurrencySafeMath,
-  remarkWindowsFileLinks,
-];
+// A file preview parses as chat does: its metadata block is split off before
+// (`splitMarkdownMetadata()` in lib/frontmatter.ts), so a leading `---` block
+// that is not metadata renders as written.
+export const markdownPreviewRemarkPlugins: ReactMarkdownOptions["remarkPlugins"] = markdownRemarkPlugins;
 
 interface SanitizedNode {
   type?: string;

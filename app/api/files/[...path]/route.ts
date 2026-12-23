@@ -26,22 +26,26 @@ import {
   inspectUploadTargets,
   parseUploadConflictStrategy,
   prepareUploadDestination,
-  replaceUploadFile,
+  replaceFileContents,
   validateUploadPaths,
 } from "@/lib/file-upload";
-import { parseFormDataWithinLimit, RequestBodyTooLargeError } from "@/lib/bounded-form-data";
+import { parseFormDataWithinLimit, readBodyWithinLimit, RequestBodyTooLargeError } from "@/lib/bounded-form-data";
 import { filePathFromApiSegments, samePath } from "@/lib/paths";
 import { hasParentDirectorySegment } from "@/lib/path-security";
 import { readTextPreviewChunk } from "@/lib/text-preview";
 import { registerFileWatch } from "@/lib/file-watch-registry";
 import { FILE_WATCH_HEARTBEAT_MS } from "@/lib/file-version";
 import { pageStreamLabel, registerPageStream } from "@/lib/page-stream-registry";
-import { contentDisposition } from "@/lib/content-disposition";
 import { frameAncestorsDirective } from "@/lib/frame-ancestors";
+import { streamFile } from "@/lib/file-stream-response";
+import { grantHtmlPreview, htmlPreviewRoot, htmlPreviewUrl } from "@/lib/html-preview";
+import { EXT_TO_LANGUAGE } from "@/lib/file-languages";
 import { errorMessage } from "@/lib/errors";
 import { createDirectory, deleteEntry, FileManageError, moveEntry, resolveManagedDirectory } from "@/lib/file-manage";
+import { MAX_TEXT_EDIT_REQUEST_BYTES, TextEditError } from "@/lib/text-edit";
+import { resolveEditableFile, writeEditedTextFile } from "@/lib/text-edit-write";
 
-const FILE_REQUEST_TYPES = ["list", "read", "download", "meta", "preview", "watch"] as const;
+const FILE_REQUEST_TYPES = ["list", "read", "download", "meta", "preview", "watch", "html-preview"] as const;
 type FileRequestType = typeof FILE_REQUEST_TYPES[number];
 const FILE_REQUEST_TYPE_SET = new Set<string>(FILE_REQUEST_TYPES);
 // One limit for a request's files together; a single file may use all of it.
@@ -49,32 +53,6 @@ const MAX_UPLOAD_TOTAL_BYTES = 100 * 1024 * 1024;
 // Multipart boundaries and headers are not file bytes, but must be bounded too.
 // A folder adds a part per file for its path, so thousands of files need room.
 const MAX_UPLOAD_REQUEST_BYTES = MAX_UPLOAD_TOTAL_BYTES + 16 * 1024 * 1024;
-
-// The source view highlights every language here but text, pdf and word with
-// the Prism grammar of that name (refractor/all); a name it lacks renders
-// plain. "html" and "markdown" also turn on FileViewer's Preview, so templates
-// that are not pages take "markup". `.m` stays plain: Objective-C and MATLAB
-// both use it.
-const EXT_TO_LANGUAGE: Record<string, string> = {
-  ts: "typescript", tsx: "tsx", mts: "typescript", cts: "typescript",
-  js: "javascript", jsx: "jsx", mjs: "javascript", cjs: "javascript",
-  py: "python", rb: "ruby", php: "php", lua: "lua", pl: "perl", r: "r",
-  go: "go", rs: "rust", java: "java", kt: "kotlin", kts: "kotlin", swift: "swift",
-  scala: "scala", groovy: "groovy", gradle: "groovy", dart: "dart", zig: "zig",
-  c: "c", cpp: "cpp", h: "c", hpp: "cpp", cs: "csharp", mm: "objectivec",
-  ex: "elixir", exs: "elixir", hs: "haskell", ml: "ocaml", clj: "clojure", nix: "nix",
-  html: "html", htm: "html", vue: "markup", svelte: "markup", astro: "markup",
-  css: "css", scss: "scss", less: "less",
-  json: "json", jsonl: "json", yaml: "yaml", yml: "yaml",
-  toml: "toml", ini: "ini", cfg: "ini", properties: "properties",
-  xml: "xml", md: "markdown", mdx: "markdown", tex: "latex",
-  sh: "bash", bash: "bash", zsh: "bash", fish: "bash",
-  ps1: "powershell", psm1: "powershell", bat: "batch", cmd: "batch",
-  sql: "sql", graphql: "graphql", gql: "graphql", proto: "protobuf",
-  dockerfile: "dockerfile", tf: "hcl", hcl: "hcl", diff: "diff", patch: "diff",
-  env: "bash", gitignore: "bash", txt: "text",
-  pdf: "pdf", docx: "word",
-};
 
 function getLanguage(filePath: string): string {
   const base = path.basename(filePath).toLowerCase();
@@ -162,6 +140,38 @@ async function manageEntry(request: NextRequest, segments: string[], type: strin
   }
 }
 
+// The file viewer's save (ADR 0009): the path is an existing file, the body
+// { text, base } its new text and the hash of the bytes the editor started from.
+async function writeTextFile(request: NextRequest, segments: string[]): Promise<NextResponse> {
+  if (!hasJsonContentType(request)) {
+    return NextResponse.json({ error: "Content-Type must be application/json" }, { status: 415 });
+  }
+  let body: { text?: unknown; base?: unknown } | null;
+  try {
+    const bytes = await readBodyWithinLimit(request, MAX_TEXT_EDIT_REQUEST_BYTES);
+    body = JSON.parse(new TextDecoder().decode(bytes)) as { text?: unknown; base?: unknown } | null;
+  } catch (error) {
+    if (error instanceof RequestBodyTooLargeError) {
+      return NextResponse.json({ error: "File too large to edit here" }, { status: 413 });
+    }
+    return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
+  }
+  try {
+    const result = await writeEditedTextFile(
+      filePathFromApiSegments(segments),
+      body?.text,
+      body?.base,
+      await getAllowedFileRoots(),
+    );
+    return NextResponse.json(result);
+  } catch (error) {
+    if (error instanceof FileManageError || error instanceof TextEditError) {
+      return NextResponse.json({ error: error.message }, { status: error.status });
+    }
+    return NextResponse.json({ error: errorMessage(error) }, { status: 500 });
+  }
+}
+
 function parseUploadPaths(value: unknown): string[] | null {
   if (!Array.isArray(value) || !value.every((item) => typeof item === "string")) return null;
   return value;
@@ -178,8 +188,9 @@ export async function POST(
   try {
     const { path: segments } = await params;
     const type = request.nextUrl.searchParams.get("type") ?? "upload";
-    if (type === "allow-link") return allowLinkedDirectory(request, segments);
-    if (MANAGE_TYPES.has(type)) return manageEntry(request, segments, type);
+    if (type === "allow-link") return await allowLinkedDirectory(request, segments);
+    if (MANAGE_TYPES.has(type)) return await manageEntry(request, segments, type);
+    if (type === "write") return await writeTextFile(request, segments);
 
     const uploadDirectory = await getUploadDirectory(segments);
     if ("response" in uploadDirectory) return uploadDirectory.response;
@@ -247,6 +258,18 @@ export async function POST(
     const uploaded: string[] = [];
     const skipped: string[] = [];
     const errors: Array<{ name: string; error: string }> = [];
+    // Files this upload wrote, by device and inode: on a case-insensitive disk
+    // `a.txt` and `A.txt` are one file, and the second never replaces the first.
+    const written = new Set<string>();
+    // A name gone since the check has no key: it is written again, as before.
+    const fileKey = (target: string): string | undefined => {
+      try {
+        const stat = fs.lstatSync(target);
+        return `${stat.dev}:${stat.ino}`;
+      } catch {
+        return undefined;
+      }
+    };
 
     for (const [index, file] of files.entries()) {
       const uploadPath = uploadPaths[index];
@@ -273,10 +296,16 @@ export async function POST(
         // stream and request this process serves until the disk catches up.
         // `wx` refuses whatever appeared there since, a link included.
         if (conflictSet.has(uploadPath)) {
-          await replaceUploadFile(destination, bytes);
+          const key = fileKey(destination);
+          if (key && written.has(key)) {
+            throw Object.assign(new Error("Already exists"), { code: "EEXIST" });
+          }
+          await replaceFileContents(destination, bytes);
         } else {
           await fs.promises.writeFile(destination, bytes, { flag: "wx" });
         }
+        const key = fileKey(destination);
+        if (key) written.add(key);
         uploaded.push(uploadPath);
       } catch (error) {
         // Something took the name since the check, or another file of this
@@ -294,123 +323,6 @@ export async function POST(
   } catch (error) {
     return NextResponse.json({ error: errorMessage(error) }, { status: 500 });
   }
-}
-
-function createFileBodyStream(filePath: string, range?: { start: number; end: number }): ReadableStream<Uint8Array> {
-  const fileStream = fs.createReadStream(filePath, range);
-  let closed = false;
-
-  return new ReadableStream<Uint8Array>({
-    start(controller) {
-      fileStream.on("data", (chunk: Buffer) => {
-        if (closed) return;
-        try {
-          controller.enqueue(new Uint8Array(chunk));
-          // A client slower than the disk must not make the whole file pile up in memory.
-          if ((controller.desiredSize ?? 1) <= 0) fileStream.pause();
-        } catch {
-          closed = true;
-          fileStream.destroy();
-        }
-      });
-      fileStream.once("end", () => {
-        if (closed) return;
-        closed = true;
-        try {
-          controller.close();
-        } catch {
-          // The browser may cancel media probes before the file stream ends.
-        }
-      });
-      fileStream.once("error", (error) => {
-        if (closed) return;
-        closed = true;
-        try {
-          controller.error(error);
-        } catch {
-          // The response was already abandoned by the client.
-        }
-      });
-    },
-    pull() {
-      if (!closed) fileStream.resume();
-    },
-    cancel() {
-      closed = true;
-      fileStream.destroy();
-    },
-  });
-}
-
-function streamFile(filePath: string, stat: fs.Stats, contentType: string, rangeHeader: string | null, asDownload = false): Response {
-  const headers: Record<string, string> = {
-    "Content-Type": contentType,
-    // no-transform: Next gzips compressible route responses (SVG among them), a 206 included,
-    // which turns a byte range into the range of a different body; file bytes go out as stored.
-    "Cache-Control": "no-cache, no-transform",
-    "Accept-Ranges": "bytes",
-    "Content-Disposition": contentDisposition(asDownload ? "attachment" : "inline", path.basename(filePath), "download"),
-    "X-Content-Type-Options": "nosniff",
-  };
-  // SVG is the only preview type a browser executes as a document. A
-  // repo-controlled SVG navigated to directly (for example through a link in
-  // a transcript) would otherwise run script in the Pi Web origin, where it
-  // can call any /api route. These headers only affect document rendering;
-  // <img> preview embedding ignores them.
-  if (contentType === "image/svg+xml") {
-    headers["Content-Security-Policy"] =
-      `default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; ${frameAncestorsDirective()}`;
-    headers["Referrer-Policy"] = "no-referrer";
-  }
-
-  if (!rangeHeader) {
-    return new Response(createFileBodyStream(filePath), {
-      headers: {
-        ...headers,
-        "Content-Length": String(stat.size),
-      },
-    });
-  }
-
-  const match = /^bytes=(\d*)-(\d*)$/.exec(rangeHeader);
-  if (!match || (!match[1] && !match[2])) {
-    return new Response(null, {
-      status: 416,
-      headers: {
-        ...headers,
-        "Content-Range": `bytes */${stat.size}`,
-      },
-    });
-  }
-
-  let start = match[1] ? Number(match[1]) : 0;
-  let end = match[2] ? Number(match[2]) : stat.size - 1;
-  if (!match[1] && match[2]) {
-    const suffixLength = Number(match[2]);
-    start = Math.max(stat.size - suffixLength, 0);
-    end = stat.size - 1;
-  }
-
-  if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || end < start || start >= stat.size) {
-    return new Response(null, {
-      status: 416,
-      headers: {
-        ...headers,
-        "Content-Range": `bytes */${stat.size}`,
-      },
-    });
-  }
-
-  end = Math.min(end, stat.size - 1);
-  const chunkSize = end - start + 1;
-  return new Response(createFileBodyStream(filePath, { start, end }), {
-    status: 206,
-    headers: {
-      ...headers,
-      "Content-Length": String(chunkSize),
-      "Content-Range": `bytes ${start}-${end}/${stat.size}`,
-    },
-  });
 }
 
 function escapeHtml(text: string): string {
@@ -471,6 +383,15 @@ ${bodyHtml}
 </html>`;
 }
 
+function isEditableFile(filePath: string, allowedRoots: Set<string>): boolean {
+  try {
+    resolveEditableFile(filePath, allowedRoots);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export async function GET(
   request: NextRequest,
   { params }: { params: Promise<{ path: string[] }> }
@@ -521,6 +442,25 @@ export async function GET(
       return NextResponse.json({ error: "Access denied" }, { status: 403 });
     }
 
+    if (type === "html-preview") {
+      // A grant reads the file's folder tree, so a file reachable only because
+      // a session named it gets none: the viewer previews it on its own.
+      if (allowedBySessionReference) {
+        return NextResponse.json({ error: "Access denied" }, { status: 403 });
+      }
+      if (!stat?.isFile() || getLanguage(filePath) !== "html") {
+        return NextResponse.json({ error: "Not an HTML file" }, { status: 400 });
+      }
+      const realFile = fs.realpathSync(filePath);
+      const root = htmlPreviewRoot(realFile, allowedRoots);
+      if (!root) return NextResponse.json({ error: "Access denied" }, { status: 403 });
+      const token = grantHtmlPreview(root, path.dirname(realFile));
+      return NextResponse.json(
+        { url: htmlPreviewUrl(token, root, realFile) },
+        { headers: { "Cache-Control": "no-store" } },
+      );
+    }
+
     if (type === "read") {
       if (!stat?.isFile()) {
         return NextResponse.json({ error: "Not a file" }, { status: 400 });
@@ -554,6 +494,11 @@ export async function GET(
       }
       const chunk = readTextPreviewChunk(filePath, stat.size, offset);
       const language = getLanguage(filePath);
+      // Editing goes through the explorer's write checks: a file only a
+      // session referenced, a link, or one inside .git is shown but not edited.
+      if (chunk.edit?.editable && !isEditableFile(filePath, allowedRoots)) {
+        chunk.edit = { editable: false, reason: "access" };
+      }
       return NextResponse.json({ ...chunk, language, size: stat.size, mtime: stat.mtime.toISOString() });
     }
 

@@ -245,6 +245,15 @@ export function DownloadIcon(props: SidebarIconProps) {
   );
 }
 
+export function CopyIcon(props: SidebarIconProps) {
+  return (
+    <SidebarIcon {...props}>
+      <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
+      <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+    </SidebarIcon>
+  );
+}
+
 export function RefreshIcon(props: SidebarIconProps) {
   return (
     <SidebarIcon {...props}>
@@ -279,6 +288,21 @@ export function MessageIcon(props: SidebarIconProps) {
 }
 
 /** "@ mention in chat": the files tab's and the file viewer's insert-a-reference button. */
+/**
+ * The file tree's quick Mention: the @ followed by two text lines ("@path"),
+ * wider than the square icons so its button is an easier target. The same
+ * 24-high grid, 40 wide.
+ */
+export function MentionPathIcon({ size = 13, className }: { size?: number; className?: string }) {
+  return (
+    <svg width={Math.round((size * 40) / 24)} height={size} viewBox="0 0 40 24" fill="none" stroke="currentColor" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden>
+      <circle cx="12" cy="12" r="4" />
+      <path d="M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-4 8" />
+      <path d="M28 9h10M28 15h7" />
+    </svg>
+  );
+}
+
 export function MentionIcon({ size = 11, ...props }: SidebarIconProps) {
   return (
     <SidebarIcon {...props} size={size} strokeWidth={2.2}>

@@ -29,9 +29,38 @@ export const extensionSource = `export default function (pi) {
       } else if (mode === "panel") {
         result = await ctx.ui.custom((tui, theme, keybindings, done) => ({
           render: (width) => ["E2E panel", "x".repeat(width)],
-          handleInput: (data) => { if (data === "\\x03") done("closed"); },
+          // As pi-system-prompt: Esc closes it, Ctrl+C does nothing (#1974).
+          handleInput: (data) => { if (data === "\\x1b") done("closed"); },
           invalidate() {},
         }), { overlay: true, overlayOptions: { width: 140 } });
+      } else if (mode === "panel-wrap") {
+        // Word-wrapped to the width it is given, so most lines end short of it.
+        const words = "Wrap these words to the width the panel gives, as a question with its answers would. ".repeat(12).trim().split(" ");
+        result = await ctx.ui.custom((tui, theme, keybindings, done) => ({
+          render: (width) => {
+            const lines = ["E2E panel-wrap " + width];
+            for (const word of words) {
+              const last = lines.length > 1 ? lines[lines.length - 1] : null;
+              if (last !== null && last.length + 1 + word.length <= width) lines[lines.length - 1] = last + " " + word;
+              else lines.push(word);
+            }
+            return lines;
+          },
+          handleInput: (data) => { if (data === "\\x1b") done("closed"); },
+          invalidate() {},
+        }), { overlay: true, overlayOptions: { width: 118 } });
+      } else if (mode === "card") {
+        // A command's web card placed in the panel (ADR 0008), as pi-tic-tac-toe opens its board.
+        let count = 0;
+        result = await ctx.ui.custom((tui, theme, keybindings, done) => {
+          pi.events.emit("pi-web/v1/claim-ui", {
+            entry: "./e2e-web/card.js",
+            placement: "panel",
+            props: () => ({ count }),
+            onMessage: () => { count += 1; tui.requestRender(); },
+          });
+          return { render: () => ["E2E card " + count], invalidate() {} };
+        });
       } else {
         result = await ctx.ui[mode]("E2E " + mode, "Details");
       }
@@ -39,6 +68,29 @@ export const extensionSource = `export default function (pi) {
     },
   });
 }`;
+
+/** The e2e card's module, beside the extension in a folder pi does not load as one. */
+export const cardModuleSource = `export default function (card) {
+  const button = document.createElement("button");
+  const draw = (props) => { button.textContent = "Count " + (props ? props.count : "?"); };
+  button.addEventListener("click", () => card.send({ type: "add" }));
+  card.el.appendChild(button);
+  draw(card.props);
+  return { update(next) { draw(next.props); } };
+}`;
+
+/** Resolves once the element has kept the same box for two reads in a row; throws after timeout ms. */
+async function waitUntilSteady(locator, timeout = 5000) {
+  const deadline = Date.now() + timeout;
+  let previous = null;
+  while (Date.now() < deadline) {
+    const box = await locator.boundingBox();
+    if (box && previous && ["x", "y", "width", "height"].every((key) => box[key] === previous[key])) return;
+    previous = box;
+    await locator.page().waitForTimeout(100);
+  }
+  throw new Error("The element kept moving");
+}
 
 export async function checkExtensionDialogs(page, artifacts, width) {
   const commands = [];
@@ -96,6 +148,57 @@ export async function checkExtensionDialogs(page, artifacts, width) {
       await finish(mode, mode === "confirm" ? "false" : "undefined");
       assert.equal(commands.slice(before).filter(command => command.type === "extension_ui_response").length, 1);
       assert.equal(commands.slice(before).some(command => command.type === "abort"), false, "Dialog Esc must not abort the agent");
+    }
+
+    // Esc outside an open extension UI stops nothing: in pi's TUI the UI holds the keys, so
+    // Esc never reaches the editor's interrupt. A long-lived panel (a game a command keeps
+    // open while the agent plays) must survive an Esc meant for something else.
+    {
+      const composer = await page.locator("textarea").last().elementHandle();
+      await page.mouse.move(0, 0);
+      await page.locator("[data-minimap-preview-box]").waitFor({ state: "hidden" });
+      await composer.fill("/e2e-dialog panel");
+      await page.getByRole("button", { name: "Send", exact: true }).click();
+      const panel = page.getByRole("dialog").filter({ hasText: "E2E panel" });
+      await panel.waitFor();
+      const before = commands.length;
+      await page.evaluate(() => (document.activeElement instanceof HTMLElement) && document.activeElement.blur());
+      await page.keyboard.press("Escape");
+      await composer.focus();
+      await page.keyboard.press("Escape");
+      await page.waitForTimeout(300);
+      assert.equal(commands.slice(before).some(command => command.type === "abort"), false, "Esc outside an extension UI must not stop the run");
+      assert.ok(await panel.isVisible(), "The panel stays open");
+      await panel.getByRole("button", { name: "Close", exact: true }).click();
+      await panel.waitFor({ state: "hidden" });
+      await finish("panel", "closed");
+    }
+
+    // A command's card placed in the panel opens in a right-panel tab beside an idle session:
+    // its props draw it, its messages reach the extension, and the tab's close cancels it.
+    {
+      const panelToggle = page.getByRole("button", { name: /^(Show|Hide) file panel$/ }).first();
+      const panelWasOpen = (await panelToggle.getAttribute("aria-label")) === "Hide file panel";
+      await page.mouse.move(0, 0);
+      await page.locator("[data-minimap-preview-box]").waitFor({ state: "hidden" });
+      await page.locator("textarea").last().fill("/e2e-dialog card");
+      await page.getByRole("button", { name: "Send", exact: true }).click();
+      const tab = page.getByRole("tab", { name: "E2E card 0", exact: true });
+      await tab.waitFor();
+      assert.equal(await tab.getAttribute("aria-selected"), "true", "The card's tab opens selected");
+      await page.getByRole("button", { name: "Stop agent", exact: true }).waitFor({ state: "hidden" });
+      // The panel opens with motion: click once the card stops moving, not where the button was mid-way.
+      await waitUntilSteady(page.locator("[data-long-lived-ui] iframe"));
+      const frame = page.frameLocator("[data-long-lived-ui] iframe");
+      await frame.getByRole("button", { name: "Count 0", exact: true }).click();
+      await frame.getByRole("button", { name: "Count 1", exact: true }).waitFor();
+      await page.getByRole("button", { name: /^Close E2E card / }).click();
+      await page.locator("[data-long-lived-ui]").waitFor({ state: "detached" });
+      await page.getByText("E2E card result: undefined", { exact: true }).waitFor({ state: "attached" });
+      // A phone's panel covers the toolbar's toggle, so hide it with the panel's own button.
+      if (!panelWasOpen && (await panelToggle.getAttribute("aria-label")) === "Hide file panel") {
+        await page.locator("#file-panel").getByRole("button", { name: "Hide file panel", exact: true }).click();
+      }
     }
 
     const timed = await start("timeout");
@@ -184,7 +287,7 @@ export async function checkExtensionDialogSizing(page, width) {
     return dialog;
   };
   const close = async (dialog, mode, result) => {
-    await dialog.getByRole("button", { name: mode === "panel" ? "Close" : "Cancel", exact: true }).click();
+    await dialog.getByRole("button", { name: mode.startsWith("panel") ? "Close" : "Cancel", exact: true }).click();
     await dialog.waitFor({ state: "hidden" });
     await page.getByText(`E2E ${mode} result: ${result}`, { exact: true }).waitFor();
     await page.getByRole("button", { name: "Stop agent", exact: true }).waitFor({ state: "hidden" });
@@ -222,14 +325,39 @@ export async function checkExtensionDialogSizing(page, width) {
   assert.equal(await scrollsSideways(huge), false, "Code wider than the screen wraps instead of scrolling sideways");
   await close(huge, "huge", "false");
 
-  // A custom panel shows its lines whole when they are wider than 920px and the screen allows.
+  // A custom panel shows its lines whole when they are wider than 920px and the screen allows;
+  // where it does not (a phone), the component renders again to the columns the panel holds,
+  // as pi's TUI clamps an overlay to its terminal.
   const panel = await start("panel", null);
+  await page.waitForFunction(() => {
+    const pre = document.querySelector(".extension-custom-panel pre");
+    return pre && pre.scrollWidth - pre.clientWidth <= 1;
+  });
   const panelWidth = await settledWidth(page, panel);
   const panelAvailable = await availableWidth(panel);
   assert.ok(panelWidth <= panelAvailable + 1, "The panel stays inside the content region");
-  if (panelWidth < panelAvailable - 1) assert.equal(await scrollsSideways(panel), false, "A panel that is not capped shows its lines whole");
+  assert.equal(await scrollsSideways(panel), false, "The panel shows its lines whole");
   assert.ok(panelWidth >= Math.min(920, panelAvailable) - 1, "The panel is never narrower than before");
   await close(panel, "panel", "closed");
+
+  // Word-wrapped lines end short of the width. The panel is as wide as its lines, so it must
+  // report the width it could take, not its own: else each render narrows the next.
+  const wrapped = await start("panel-wrap", null);
+  const renderedWidth = await wrapped.locator("pre").evaluate((pre) => new Promise((resolve) => {
+    const read = () => Number(/^E2E panel-wrap (\d+)/.exec(pre.textContent ?? "")?.[1]);
+    let last = read();
+    let steady = 0;
+    const timer = setInterval(() => {
+      const now = read();
+      steady = now === last ? steady + 1 : 0;
+      last = now;
+      if (steady >= 6) { clearInterval(timer); resolve(now); }
+    }, 150);
+  }));
+  if (width > 600) assert.equal(renderedWidth, 118, "A panel with room renders at the width asked for");
+  else assert.ok(renderedWidth < 118, `A phone's panel renders narrower, got ${renderedWidth}`);
+  assert.equal(await scrollsSideways(wrapped), false, "The wrapped panel shows its lines whole");
+  await close(wrapped, "panel-wrap", "closed");
 
   console.log(`PASS: ${width}px extension dialogs fit their content (prose ${Math.round(proseWidth)}px, code ${Math.round(codeWidth)}px, panel ${Math.round(panelWidth)}px of ${Math.round(available)}px)`);
 }

@@ -83,7 +83,7 @@ test("two unnamed side tabs match the Agents list regardless of open order", () 
 
 test("a project switch still drops subagent tabs but saves the current side tabs", () => {
   const start = source.indexOf("  const changeFileWorkspace = useCallback(");
-  const end = source.indexOf("  // Same @mention format", start);
+  const end = source.indexOf("  // Same path format", start);
   assert.ok(start !== -1 && end > start);
   const store = new Map();
   const context = vm.createContext({
@@ -101,7 +101,7 @@ test("a project switch still drops subagent tabs but saves the current side tabs
     sideTabsSavedOnWorkspaceSwitchRef: { current: false },
     switchFileWorkspace: () => ({ tabs: [], activeTabId: null, open: false }),
     rememberSideTabs(key) { store.set(key, context.agentTabs.filter((tab) => tab.side)); },
-    setFileWorkspaceGeneration() {}, setFileTabs() {},
+    setFileWorkspaceGeneration() {}, setFileTabs() {}, setKeptFileTabIds() {},
     setAgentTabs(update) { context.agentTabs = update(context.agentTabs); },
     setActiveFileTabId(value) { context.activeFileTabId = value; },
     setRightPanelOpen(value) { context.rightPanelOpen = value; },

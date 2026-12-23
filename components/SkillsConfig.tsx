@@ -29,6 +29,7 @@ import {
   ConfigEmptyState,
   ConfigField,
   ConfigFooter,
+  ConfigFooterStatus,
   ConfigListAction,
   ConfigPanelShell,
   ConfigSaveTarget,
@@ -93,6 +94,31 @@ export function applySkillToggleResults<
   return skills.map((skill) =>
     changed.has(skill.filePath) ? { ...skill, disableModelInvocation } : skill,
   );
+}
+
+/** What a refused toggle shows: a read-only file in the page's language, any other refusal as the route words it. */
+export function skillToggleError(result: Pick<SkillToggleResult, "error" | "code">, t: Translate): string | undefined {
+  return result.code === "read_only" ? t("skills.readOnly") : result.error;
+}
+
+/**
+ * One line of the footer's diagnostics, worded as the Plugins panel words its
+ * own. A name collision's `path` is the file pi skipped, with nothing wrong in
+ * it, so that line names both copies: the one kept and the one skipped.
+ */
+export function skillDiagnosticText(
+  { type, message, path, collision }: SkillsResponse["diagnostics"][number],
+  cwd: string,
+  t: Translate,
+): string {
+  if (collision) {
+    return t("skills.nameCollision", {
+      name: collision.name,
+      kept: displayPathWithin(collision.winnerPath, cwd),
+      skipped: displayPathWithin(collision.loserPath, cwd),
+    });
+  }
+  return `${type}: ${path ? `${displayPathWithin(path, cwd)}: ` : ""}${message}`;
 }
 
 function updateKey(skill: Skill): string | null {
@@ -241,7 +267,7 @@ function SkillDetail({
             </span>
           )}
           {saveError && (
-            <span style={{ fontSize: 12, color: "#f87171", overflowWrap: "anywhere" }}>
+            <span style={{ fontSize: 12, color: "var(--danger)", overflowWrap: "anywhere" }}>
               {saveError}
             </span>
           )}
@@ -316,7 +342,7 @@ function SkillDetail({
             )}
           </div>
           {updateError && (
-            <span style={{ fontSize: 12, color: "#ef4444" }}>{updateError}</span>
+            <span style={{ fontSize: 12, color: "var(--danger)" }}>{updateError}</span>
           )}
         </ConfigField>
       )}
@@ -511,11 +537,11 @@ function AddSkillPanel({
 
         {/* Errors */}
         {searchError && (
-          <div style={{ fontSize: 12, color: "#f87171" }}>{searchError}</div>
+          <div style={{ fontSize: 12, color: "var(--danger)" }}>{searchError}</div>
         )}
         {installError && (
           <div
-            style={{ fontSize: 12, color: "#f87171", wordBreak: "break-word" }}
+            style={{ fontSize: 12, color: "var(--danger)", wordBreak: "break-word" }}
           >
             {installError}
           </div>
@@ -610,7 +636,7 @@ function AddSkillPanel({
                     flexShrink: 0,
                     background: isInstalled ? "rgba(34,197,94,0.1)" : "none",
                     color: isInstalled
-                      ? "#16a34a"
+                      ? "var(--success)"
                       : isInstalling
                         ? "var(--accent)"
                         : "var(--text-muted)",
@@ -645,6 +671,7 @@ export function SkillsConfig({
 }) {
   const { t } = useI18n();
   const [skills, setSkills] = useState<Skill[]>([]);
+  const [diagnostics, setDiagnostics] = useState<SkillsResponse["diagnostics"]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [selected, setSelected] = useState<string | null>(() => getLastSettingsSelection("skills", cwd));
@@ -669,6 +696,7 @@ export function SkillsConfig({
       const d = await readJsonOrThrow<Partial<SkillsResponse>>(res);
       const list = d.skills ?? [];
       setSkills(list);
+      setDiagnostics(d.diagnostics ?? []);
       setProjectResourcesLoaded(d.projectResourcesLoaded ?? true);
       setSelected((current) => {
         if (current && list.some((skill) => skill.filePath === current)) return current;
@@ -800,13 +828,14 @@ export function SkillsConfig({
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          cwd,
           filePath: skill.filePath,
           disableModelInvocation: next,
         }),
       });
-      const d = (await res.json()) as { success?: boolean; error?: string };
+      const d = (await res.json()) as { success?: boolean } & Pick<SkillToggleResult, "error" | "code">;
       if (!res.ok || d.error) {
-        setSaveError(d.error ?? `HTTP ${res.status}`);
+        setSaveError(skillToggleError(d, t) ?? `HTTP ${res.status}`);
         return;
       }
       setSkills((prev) =>
@@ -825,7 +854,7 @@ export function SkillsConfig({
         return n;
       });
     }
-  }, []);
+  }, [cwd, t]);
 
   // One PATCH for the whole group: each file is edited on its own and
   // reported separately, so the skills the route refuses keep their state and
@@ -843,7 +872,7 @@ export function SkillsConfig({
       const res = await fetch("/api/skills", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ filePaths, disableModelInvocation }),
+        body: JSON.stringify({ cwd, filePaths, disableModelInvocation }),
       });
       const d = await readJsonOrThrow<{ results?: SkillToggleResult[] }>(res);
       if (!d.results) throw new Error(`HTTP ${res.status}`);
@@ -856,7 +885,7 @@ export function SkillsConfig({
           group,
           error: [
             t("skills.bulkFailed", { count: failures.length, total: results.length }),
-            ...failures.map((failure) => `${names.get(failure.filePath) ?? failure.filePath}: ${failure.error}`),
+            ...failures.map((failure) => `${names.get(failure.filePath) ?? failure.filePath}: ${skillToggleError(failure, t)}`),
           ].join("\n"),
         });
       }
@@ -870,7 +899,7 @@ export function SkillsConfig({
         return next;
       });
     }
-  }, [t]);
+  }, [cwd, t]);
 
   const selectedSkill = skills.find((s) => s.filePath === selected) ?? null;
   const bulkBusy = loading || toggling.size > 0 || updatingSkill !== null;
@@ -1065,8 +1094,8 @@ export function SkillsConfig({
         <ConfigFooter status={
             Object.values(updateStatuses).filter(
               (status) => status.state === "update-available",
-            ).length > 0 && (
-              <span style={{ fontSize: 12, color: "#d97706" }}>
+            ).length > 0 ? (
+              <span style={{ fontSize: 12, color: "var(--warning)" }}>
                 {
                   Object.values(updateStatuses).filter(
                     (status) => status.state === "update-available",
@@ -1078,6 +1107,14 @@ export function SkillsConfig({
                    ? t("i18n.update")
                    : t("i18n.updates")}
               </span>
+            ) : diagnostics.length > 0 && (
+              <ConfigFooterStatus
+                tone={diagnostics.some((d) => d.type === "error") ? "error" : "warning"}
+                summary={diagnostics.length === 1
+                  ? t("plugins.diagnostic")
+                  : t("plugins.diagnostics", { count: diagnostics.length })}
+                details={diagnostics.map((d) => skillDiagnosticText(d, cwd, t))}
+              />
             )}
         >
           {!embedded && <ConfigButton onClick={onClose}>{t("i18n.close")}</ConfigButton>}
