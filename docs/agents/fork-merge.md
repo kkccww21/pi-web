@@ -26,6 +26,8 @@ one is ever missing, restore it from git history.
 | `build.sh` | one-click stop → build → start (bun-preferred, systemd-run, self-installing service) |
 | `bin/pi-web-runtime.js` | bun/node server-runner choice (`PI_WEB_RUNTIME=node` opts in to node) |
 | `lib/session-sanitizer.ts` (+ `.test.mjs`) | `FORK(empty-toolcall)`: repairs empty tool-call ids/names that poison a session's history |
+| `lib/tts-text.ts`, `lib/speech.ts` (+ `.test.mjs` each) | `FORK(tts)`: read-aloud — markdown-to-prose for the voice, and the page-wide `speechSynthesis` controller |
+| `components/MessageSpeechButton.tsx` | `FORK(tts)`: the finished assistant message's read-aloud button, beside its Copy |
 
 ## Fork-specific hunks in shared files
 
@@ -38,12 +40,16 @@ merge. Verify with the marker grep plus the noted test.
 | `lib/agent-session-wrapper.ts` | `FORK(empty-toolcall)`: in-memory transcript repair before every prompt (upstream moved the wrapper class here) | `lib/session-sanitizer.test.mjs` |
 | `lib/pi-types.ts` | `agent.state.messages?` read-only mirror the sanitizer heals | typecheck (`tsc --noEmit`) |
 | `lib/pi-sdk-internals.ts` | `FORK(bun)`: `findPackageJson` falls back to a `node_modules` walk when Node's `findPackageJSON` is absent (bun); `FORK(llama)`: `llamaCppExtension` loads just the provider for model listing | `lib/pi-sdk-internals.test.mjs`; under bun the `builtin:llama.cpp` "findPackageJSON is not a function" popup is the regression signal |
+| `components/MessageView.tsx` | `FORK(tts)`: the assistant row's read-aloud button beside Copy, its `MessageSpeechButton` import | the button shows on a finished assistant message and reads it aloud |
+| `lib/i18n/messages/*.ts` | `FORK(tts)`: the `i18n.readAloud` key in every locale, each with a `FORK(tts)` comment | `lib/i18n/registry.test.mjs` (the complete English key set); the marker grep |
 | `public/sw.js` (+ `.test.mjs`) | `FORK(pwa)`: versioned runtime cache plus shared immutable static cache | `public/sw.test.mjs` |
 | `bin/pi-web.js`, `bin/pi-web-options.js` | `FORK(bun)`: bun is the default runtime, node-version gate skipped under bun, `PI_WEB_RUNTIME` documented | read |
 | `package.json` | port 30111, bun build/start scripts (`build:node`/`start:node` keep the node path), `allowScripts` approvals | read; keep the `:node` script pair when upstream changes the base scripts |
 | `Dockerfile` | bun base image, `bun --bun` build/run, bun healthcheck | read |
 | `.gitignore` | `.pi/` local session dir, `nohup.out` | read |
 | `AGENTS.md` | this fork's notes; upstream's AGENTS.md changes are reconciled, not taken verbatim | read |
+| `docs/agents/chat-transcript.md` | `FORK(tts)`: the read-aloud section | read |
+| `scripts/check-fork.sh` | the fork's own checks, including the `FORK(tts)` ones | read |
 
 ## After each merge
 

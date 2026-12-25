@@ -227,3 +227,9 @@ Files: `lib/markdown.ts` (`markdownClobberPrefix`, `rehypeMatchClobberedIds`, `j
 
 ## Exported session HTML
 - `/api/sessions/[id]/export` delegates to pi's export helper and returns its HTML unchanged. pi 1.5.0's template walks the tree iteratively, so very deep linear sessions no longer overflow the browser call stack; pi-web's string patch for that was removed when it stopped matching.
+
+## Read-aloud action (`lib/tts-text.ts`, `lib/speech.ts`, `components/MessageSpeechButton.tsx`)
+- Fork-only (`FORK(tts)`). A finished assistant message's bottom row carries a speaker button beside Copy (`MessageView`, `MessageSpeechButton`); it reads the message's text through the browser's `speechSynthesis`, no network, no key.
+- What the voice says is `speakableText()`'s copy of the message's markdown: code fences and their contents, markup, URLs and table pipes are dropped, so a code-only message has nothing to say and its button is absent.
+- One voice at a time page-wide (`lib/speech.ts`): speaking a new message retires the in-flight one, and every button's state follows the shared session number. Long text goes out as ~400-character utterances in order — a single utterance cuts off after ~15 s on Chrome on Android — and each step re-checks the session number, so an utterance cancelled by a stop or a newer speak cannot continue. No RegExp lookbehind: the page must stay parseable on Safari < 16.4.
+- The button is hover-visible like Copy; the label is `i18n.readAloud`, a fork-only key in every `lib/i18n/messages` file.

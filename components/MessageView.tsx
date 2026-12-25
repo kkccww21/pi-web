@@ -27,6 +27,7 @@ import { isApplyPatchToolName, isEditToolName, isWriteToolName } from "@/lib/too
 import { isToolCallExpanded, setToolCallExpanded } from "@/lib/tool-call-expansion";
 import { isThinkingExpandedByDefault, THINKING_EXPANDED_EVENT } from "@/lib/thinking-expansion-preference";
 import { TurnWrittenFiles } from "./TurnWrittenFiles";
+import { MessageSpeechButton } from "./MessageSpeechButton"; // FORK(tts): read-aloud action
 import type { WrittenFile } from "@/lib/turn-written-files";
 import type { FileLinkTarget } from "@/lib/file-links";
 import { parseSkillExpansion, skillExpansionToCommand } from "@/lib/slash-display";
@@ -960,6 +961,10 @@ function AssistantMessageView({
         )}
         {textContent && !isStreaming && (
           <MessageCopyButton text={stripAnsi(textContent)} visible={hovered} />
+        )}
+        {/* FORK(tts): read-aloud, beside Copy. */}
+        {textContent && !isStreaming && (
+          <MessageSpeechButton text={stripAnsi(textContent)} visible={hovered} />
         )}
         {time && !isStreaming && (
           <span style={{ fontSize: 10, color: "var(--text-dim)", marginLeft: "auto", whiteSpace: "nowrap" }}>{time}</span>

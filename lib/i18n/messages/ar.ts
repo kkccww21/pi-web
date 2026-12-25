@@ -1893,6 +1893,8 @@ export const arLocale: LocalePlugin = {
     "i18n.largeMessageReveal": "محتوى الرسالة كبير جدًا ({size}). اضغط للعرض كنص عادي — عُطّل عرض Markdown للحفاظ على استجابة الصفحة.",
     "i18n.loadingThinking": "جارٍ تحميل التفكير...",
     "i18n.copyMessage": "نسخ الرسالة",
+    // FORK(tts): read-aloud action.
+    "i18n.readAloud": "قراءة بصوت عالٍ",
     "i18n.editFromHere": "التعديل من هنا",
     "i18n.editFromHereTitle": "التعديل من هنا — تفريع داخل هذه الجلسة",
     "i18n.newSession": "جلسة جديدة",

@@ -1893,6 +1893,8 @@ export const koLocale: LocalePlugin = {
     "i18n.largeMessageReveal": "메시지 용량이 매우 큽니다({size}). 브라우저 멈춤 방지를 위해 Markdown 렌더링을 생략했습니다 — 클릭하면 일반 텍스트로 봅니다.",
     "i18n.loadingThinking": "사고 내용 불러오는 중...",
     "i18n.copyMessage": "메시지 복사",
+    // FORK(tts): read-aloud action.
+    "i18n.readAloud": "읽어 주기",
     "i18n.editFromHere": "여기서부터 다시 작성",
     "i18n.editFromHereTitle": "여기서부터 다시 작성 — 현재 세션 안에서 새 브랜치로 분기합니다",
     "i18n.newSession": "새 세션으로 분기",

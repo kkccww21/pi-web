@@ -1893,6 +1893,8 @@ export const ruLocale: LocalePlugin = {
     "i18n.largeMessageReveal": "Содержимое сообщения очень большое ({size}). Нажмите, чтобы просмотреть как обычный текст — рендеринг уценки отключен, чтобы страница оставалась отзывчивой.",
     "i18n.loadingThinking": "Загрузка рассуждения…",
     "i18n.copyMessage": "Копировать сообщение",
+    // FORK(tts): read-aloud action.
+    "i18n.readAloud": "Озвучить",
     "i18n.editFromHere": "Редактировать с этого места",
     "i18n.editFromHereTitle": "Редактировать с этого места — ветки внутри этого сеанса",
     "i18n.newSession": "Новая сессия",

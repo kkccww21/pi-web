@@ -24,6 +24,11 @@ check "build.sh"            build.sh
 check "bun runner"          bin/pi-web-runtime.js
 check "session sanitizer"   lib/session-sanitizer.ts
 check "sanitizer tests"     lib/session-sanitizer.test.mjs
+check "tts text"            lib/tts-text.ts "FORK(tts)"
+check "tts text tests"      lib/tts-text.test.mjs
+check "speech controller"   lib/speech.ts "FORK(tts)"
+check "speech tests"        lib/speech.test.mjs
+check "speech button"       components/MessageSpeechButton.tsx "FORK(tts)"
 
 echo "== FORK markers in shared files"
 check "rpc-manager start hook"    lib/rpc-manager.ts "sanitizeSessionFile("
@@ -32,6 +37,9 @@ check "pi-types messages mirror"  lib/pi-types.ts     "FORK(empty-toolcall)"
 check "sdk internals bun fallback" lib/pi-sdk-internals.ts "FORK(bun)"
 check "sdk internals llama"       lib/pi-sdk-internals.ts "FORK(llama)"
 check "sanitizer doc marker"      lib/session-sanitizer.ts "FORK(empty-toolcall)"
+check "MessageView speech hunk"   components/MessageView.tsx "FORK(tts)"
+check "i18n readAloud key"        lib/i18n/messages/en.ts "i18n.readAloud"
+check "transcript read-aloud note" docs/agents/chat-transcript.md "FORK(tts)"
 check "sw pwa cache split"        public/sw.js "FORK(pwa)"
 check "launcher bun default"      bin/pi-web.js "FORK(bun)"
 
@@ -46,8 +54,10 @@ echo "== pinned fork tests"
 if node --experimental-strip-types --test \
       lib/session-sanitizer.test.mjs \
       lib/pi-sdk-internals.test.mjs \
-      public/sw.test.mjs >/dev/null 2>&1; then
-  echo "  ok   sanitizer + sdk-internals + sw tests pass"
+      public/sw.test.mjs \
+      lib/tts-text.test.mjs \
+      lib/speech.test.mjs >/dev/null 2>&1; then
+  echo "  ok   sanitizer + sdk-internals + sw + tts tests pass"
 else
   echo "  FAIL pinned fork tests (rerun without >/dev/null to see which)"
   fail=1

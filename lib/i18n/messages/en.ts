@@ -1893,6 +1893,8 @@ export const enMessages = {
   "i18n.largeMessageReveal": "Message content is very large ({size}). Click to view as plain text — markdown rendering is disabled to keep the page responsive.",
   "i18n.loadingThinking": "Loading thinking...",
   "i18n.copyMessage": "Copy message",
+  // FORK(tts): read-aloud action.
+  "i18n.readAloud": "Read aloud",
   "i18n.editFromHere": "Edit from here",
   "i18n.editFromHereTitle": "Edit from here — branches within this session",
   "i18n.newSession": "New session",
