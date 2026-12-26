@@ -77,6 +77,7 @@ import { getTranscriptNotices, summarizeCacheMisses, type CacheMissSummary } fro
 import { cacheMissSummaryText, TRANSCRIPT_NOTICE_WARNING_COLOR, TranscriptNoticeLines } from "@/components/TranscriptNotices";
 import { findChatScrollAnchor, type ChatScrollPosition } from "@/lib/chat-scroll-position";
 import { claimDoneChime, DONE_CHIME_SAME_EVENT_MS } from "@/lib/done-chime";
+import { AutoSpeakToggle } from "./AutoSpeakToggle"; // FORK(tts): the session's auto-speak switch
 import {
   captureScrollAnchor,
   forgetRequestedCursor,
@@ -1643,6 +1644,10 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
               )}
             </div>
           </div>
+        )}
+        {/* FORK(tts): the session's auto-speak switch, above the composer. */}
+        {session?.id && (
+          <AutoSpeakToggle sessionId={session.id} agentRunning={agentRunning} messages={messages} />
         )}
         {chatInputElement}
         {/* The status shelf ends at the minimap's rail, as the composer does. */}

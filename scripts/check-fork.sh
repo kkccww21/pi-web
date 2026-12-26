@@ -29,6 +29,7 @@ check "tts text tests"      lib/tts-text.test.mjs
 check "speech controller"   lib/speech.ts "FORK(tts)"
 check "speech tests"        lib/speech.test.mjs
 check "speech button"       components/MessageSpeechButton.tsx "FORK(tts)"
+check "auto-speak toggle"   components/AutoSpeakToggle.tsx "FORK(tts)"
 
 echo "== FORK markers in shared files"
 check "rpc-manager start hook"    lib/rpc-manager.ts "sanitizeSessionFile("
@@ -38,6 +39,7 @@ check "sdk internals bun fallback" lib/pi-sdk-internals.ts "FORK(bun)"
 check "sdk internals llama"       lib/pi-sdk-internals.ts "FORK(llama)"
 check "sanitizer doc marker"      lib/session-sanitizer.ts "FORK(empty-toolcall)"
 check "MessageView speech hunk"   components/MessageView.tsx "FORK(tts)"
+check "ChatWindow auto-speak hunk" components/ChatWindow.tsx "FORK(tts)"
 check "i18n readAloud key"        lib/i18n/messages/en.ts "i18n.readAloud"
 check "transcript read-aloud note" docs/agents/chat-transcript.md "FORK(tts)"
 check "sw pwa cache split"        public/sw.js "FORK(pwa)"

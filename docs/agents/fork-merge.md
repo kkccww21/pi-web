@@ -28,6 +28,7 @@ one is ever missing, restore it from git history.
 | `lib/session-sanitizer.ts` (+ `.test.mjs`) | `FORK(empty-toolcall)`: repairs empty tool-call ids/names that poison a session's history |
 | `lib/tts-text.ts`, `lib/speech.ts` (+ `.test.mjs` each) | `FORK(tts)`: read-aloud — markdown-to-prose for the voice, and the page-wide `speechSynthesis` controller |
 | `components/MessageSpeechButton.tsx` | `FORK(tts)`: the finished assistant message's read-aloud button, beside its Copy |
+| `components/AutoSpeakToggle.tsx` | `FORK(tts)`: the per-session auto-speak switch above the composer; state in localStorage per session |
 
 ## Fork-specific hunks in shared files
 
@@ -41,6 +42,7 @@ merge. Verify with the marker grep plus the noted test.
 | `lib/pi-types.ts` | `agent.state.messages?` read-only mirror the sanitizer heals | typecheck (`tsc --noEmit`) |
 | `lib/pi-sdk-internals.ts` | `FORK(bun)`: `findPackageJson` falls back to a `node_modules` walk when Node's `findPackageJSON` is absent (bun); `FORK(llama)`: `llamaCppExtension` loads just the provider for model listing | `lib/pi-sdk-internals.test.mjs`; under bun the `builtin:llama.cpp` "findPackageJSON is not a function" popup is the regression signal |
 | `components/MessageView.tsx` | `FORK(tts)`: the assistant row's read-aloud button beside Copy, its `MessageSpeechButton` import | the button shows on a finished assistant message and reads it aloud |
+| `components/ChatWindow.tsx` | `FORK(tts)`: the `AutoSpeakToggle` above the composer, its import | the switch shows above the composer; on, finished replies are read aloud |
 | `lib/i18n/messages/*.ts` | `FORK(tts)`: the `i18n.readAloud` key in every locale, each with a `FORK(tts)` comment | `lib/i18n/registry.test.mjs` (the complete English key set); the marker grep |
 | `public/sw.js` (+ `.test.mjs`) | `FORK(pwa)`: versioned runtime cache plus shared immutable static cache | `public/sw.test.mjs` |
 | `bin/pi-web.js`, `bin/pi-web-options.js` | `FORK(bun)`: bun is the default runtime, node-version gate skipped under bun, `PI_WEB_RUNTIME` documented | read |
