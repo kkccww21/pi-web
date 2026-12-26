@@ -167,6 +167,8 @@ interface Props {
   onBuiltinCommand?: (message: string) => Promise<BuiltinSlashCommandResult>;
   soundEnabled?: boolean;
   onSoundToggle?: () => void;
+  /** FORK(tts): the session's auto-speak switch, rendered beside the sound toggle. */
+  autoSpeakSwitch?: React.ReactNode;
   onAudioUnlock?: () => void;
   draftKey?: string;
   /** Session working directory — enables the @ file autocomplete menu */
@@ -463,6 +465,7 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
   extensionUiOpen = false, extensionUiWaiting = false,
   onBuiltinCommand,
   soundEnabled, onSoundToggle, onAudioUnlock,
+  autoSpeakSwitch, // FORK(tts)
   onPromptWithStreamingBehavior,
   draftKey,
   cwd,
@@ -3130,6 +3133,8 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
                 )}
               </button>
             )}
+            {/* FORK(tts): the session's auto-speak switch, beside the sound toggle. */}
+            {autoSpeakSwitch}
             {isMobile && controlsMenuOpen && (
               <button
                 type="button"

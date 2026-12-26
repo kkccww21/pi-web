@@ -29,7 +29,11 @@ check "tts text tests"      lib/tts-text.test.mjs
 check "speech controller"   lib/speech.ts "FORK(tts)"
 check "speech tests"        lib/speech.test.mjs
 check "speech button"       components/MessageSpeechButton.tsx "FORK(tts)"
-check "auto-speak toggle"   components/AutoSpeakToggle.tsx "FORK(tts)"
+check "auto-speak state"     lib/auto-speak.ts "FORK(tts)"
+check "auto-speak tests"     lib/auto-speak.test.mjs
+check "auto-speak switch"    components/AutoSpeakSwitch.tsx "FORK(tts)"
+check "auto-speak watcher"   components/AutoSpeakComplete.tsx "FORK(tts)"
+check "read-aloud glyph"     components/ReadAloudIcon.tsx "FORK(tts)"
 
 echo "== FORK markers in shared files"
 check "rpc-manager start hook"    lib/rpc-manager.ts "sanitizeSessionFile("
@@ -40,6 +44,7 @@ check "sdk internals llama"       lib/pi-sdk-internals.ts "FORK(llama)"
 check "sanitizer doc marker"      lib/session-sanitizer.ts "FORK(empty-toolcall)"
 check "MessageView speech hunk"   components/MessageView.tsx "FORK(tts)"
 check "ChatWindow auto-speak hunk" components/ChatWindow.tsx "FORK(tts)"
+check "ChatInput auto-speak hunk"  components/ChatInput.tsx "FORK(tts)"
 for locale in en zh-CN zh-TW ko ru ar; do
   check "i18n readAloud key ($locale)" "lib/i18n/messages/$locale.ts" "i18n.readAloud"
 done
@@ -60,8 +65,9 @@ if node --experimental-strip-types --test \
       lib/pi-sdk-internals.test.mjs \
       public/sw.test.mjs \
       lib/tts-text.test.mjs \
-      lib/speech.test.mjs >/dev/null 2>&1; then
-  echo "  ok   sanitizer + sdk-internals + sw + tts tests pass"
+      lib/speech.test.mjs \
+      lib/auto-speak.test.mjs >/dev/null 2>&1; then
+  echo "  ok   sanitizer + sdk-internals + sw + tts + auto-speak tests pass"
 else
   echo "  FAIL pinned fork tests (rerun without >/dev/null to see which)"
   fail=1

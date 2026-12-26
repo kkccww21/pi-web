@@ -77,7 +77,8 @@ import { getTranscriptNotices, summarizeCacheMisses, type CacheMissSummary } fro
 import { cacheMissSummaryText, TRANSCRIPT_NOTICE_WARNING_COLOR, TranscriptNoticeLines } from "@/components/TranscriptNotices";
 import { findChatScrollAnchor, type ChatScrollPosition } from "@/lib/chat-scroll-position";
 import { claimDoneChime, DONE_CHIME_SAME_EVENT_MS } from "@/lib/done-chime";
-import { AutoSpeakToggle } from "./AutoSpeakToggle"; // FORK(tts): the session's auto-speak switch
+import { AutoSpeakComplete } from "./AutoSpeakComplete"; // FORK(tts): auto-speak on completion; invisible
+import { AutoSpeakSwitch } from "./AutoSpeakSwitch"; // FORK(tts): the session's auto-speak switch, beside the sound toggle
 import {
   captureScrollAnchor,
   forgetRequestedCursor,
@@ -1100,6 +1101,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
       ref={chatInputRef}
       onSend={handleSend}
       onAbort={handleAbort}
+      autoSpeakSwitch={session?.id ? <AutoSpeakSwitch sessionId={session.id} /> : undefined} // FORK(tts)
       onSideChat={onSideSession && !isHiddenRelation(session?.relation) ? askInSideChat : undefined}
       onSteer={agentRunning ? handleSteer : undefined}
       onFollowUp={agentRunning ? handleFollowUp : undefined}
@@ -1645,9 +1647,9 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
             </div>
           </div>
         )}
-        {/* FORK(tts): the session's auto-speak switch, above the composer. */}
+        {/* FORK(tts): auto-speak on completion, once per session view; invisible. */}
         {session?.id && (
-          <AutoSpeakToggle sessionId={session.id} agentRunning={agentRunning} messages={messages} />
+          <AutoSpeakComplete sessionId={session.id} agentRunning={agentRunning} messages={messages} />
         )}
         {chatInputElement}
         {/* The status shelf ends at the minimap's rail, as the composer does. */}

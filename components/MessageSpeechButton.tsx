@@ -8,6 +8,7 @@ import { memo, useEffect, useMemo, useState, type CSSProperties } from "react";
 import { useI18n } from "@/hooks/useI18n";
 import { isSpeaking, isSpeechSupported, onSpeechChange, speak, stopSpeech } from "@/lib/speech";
 import { speakableText } from "@/lib/tts-text";
+import { ReadAloudIcon } from "./ReadAloudIcon"; // FORK(tts): the read-aloud glyph, apart from the chime's plain speaker
 
 const SPEECH_ACTION_STYLE: CSSProperties = {
   display: "flex", alignItems: "center", gap: 4,
@@ -59,10 +60,7 @@ export const MessageSpeechButton = memo(function MessageSpeechButton({ text, vis
           <rect x="6" y="6" width="12" height="12" rx="2" />
         </svg>
       ) : (
-        <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-          <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
-          <path d="M19.07 4.93a10 10 0 0 1 0 14.14M15.54 8.46a5 5 0 0 1 0 7.07" />
-        </svg>
+        <ReadAloudIcon />
       )}
     </button>
   );
