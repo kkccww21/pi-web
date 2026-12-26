@@ -2,17 +2,24 @@
 这是一个fork的git，改动务必符合开闭原则，因为主干的新功能需要不定期merge到当前fork分支
 ## Quick Start
 
+Default is a production build, not dev: systemd `pi-web.service` serves the `.next/` bundle via `bun --bun next start` on port 30111.
+
 ```bash
-npm run dev   # port 30141
+./build.sh                 # stop pi-web.service -> bun build -> start
+systemctl status pi-web.service
 ```
+
+Dev is optional and non-default (only while editing with HMR/Turbopack): `npm run dev` (also port 30111, so stop the service first).
 
 Typecheck: `node_modules/.bin/tsc --noEmit` · Lint: `npm run lint` · Tests: `npm test`
 
-**Never run `next build` during dev**: it pollutes `.next/` and breaks `npm run dev`.
+**Rebuilding** is `./build.sh` (it stops the service before building). In dev, never run `next build` by hand while a `next dev` process is alive: it pollutes `.next/` and breaks `npm run dev`.
 
 ### Dev server troubleshooting
 
-- First run `lsof -nP -iTCP:30141 -sTCP:LISTEN` and reuse a healthy Pi Web process. A second `next dev` on another port is no workaround: both contend for `.next/dev/lock`.
+Non-default: only when you've explicitly started `npm run dev` (stop the production service first — both use port 30111). Production restarts go through `./build.sh` or `systemctl restart pi-web`, not these steps.
+
+- First run `lsof -nP -iTCP:30111 -sTCP:LISTEN` and reuse a healthy Pi Web process. A second `next dev` on another port is no workaround: both contend for `.next/dev/lock`.
 - A browser-only `Module ... factory is not available` overlay usually means that tab has a stale Turbopack/HMR graph, not a broken server or source. Use the browser's explicit reload, then compare the server log and a direct HTTP/API request.
 - Restart only when the failure reproduces from a fresh page and the server-side checks fail too: stop that exact dev process gracefully, move `.next` into a `mktemp -d` backup, restart with `npm run dev`.
 - The AgentSessions run in the dev process, so stopping it kills every running session — usually the one this agent is serving too. Changes that need a restart (e.g. `next.config.ts`, new dependencies, Turbopack config) are expected to interrupt it; say so before restarting instead of silently losing the run. Prefer edits that hot-reload when the outcome is the same.
