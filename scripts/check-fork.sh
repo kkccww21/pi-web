@@ -40,7 +40,9 @@ check "sdk internals llama"       lib/pi-sdk-internals.ts "FORK(llama)"
 check "sanitizer doc marker"      lib/session-sanitizer.ts "FORK(empty-toolcall)"
 check "MessageView speech hunk"   components/MessageView.tsx "FORK(tts)"
 check "ChatWindow auto-speak hunk" components/ChatWindow.tsx "FORK(tts)"
-check "i18n readAloud key"        lib/i18n/messages/en.ts "i18n.readAloud"
+for locale in en zh-CN zh-TW ko ru ar; do
+  check "i18n readAloud key ($locale)" "lib/i18n/messages/$locale.ts" "i18n.readAloud"
+done
 check "transcript read-aloud note" docs/agents/chat-transcript.md "FORK(tts)"
 check "sw pwa cache split"        public/sw.js "FORK(pwa)"
 check "launcher bun default"      bin/pi-web.js "FORK(bun)"
