@@ -49,7 +49,10 @@ test("every line of the page has a Chinese translation", () => {
 });
 
 test("the page loads the scene bundle the workflow builds and puts beside it", () => {
-  const workflow = readFileSync(join(root, ".github/workflows/site-pages.yml"), "utf8");
   assert.match(script, /import\("\.\/scene\.mjs"\)/);
+  // FORK(site-pages): the fork deleted site-pages.yml (no GitHub Pages), so only
+  // the workflow-coupling assertion runs when that file is present.
+  if (!existsSync(join(root, ".github/workflows/site-pages.yml"))) return;
+  const workflow = readFileSync(join(root, ".github/workflows/site-pages.yml"), "utf8");
   assert.match(workflow, /cp site\/scene\/dist\/scene\.mjs _site\/scene\.mjs/);
 });

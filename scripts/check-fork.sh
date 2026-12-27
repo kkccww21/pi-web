@@ -51,6 +51,7 @@ done
 check "transcript read-aloud note" docs/agents/chat-transcript.md "FORK(tts)"
 check "sw pwa cache split"        public/sw.js "FORK(pwa)"
 check "launcher bun default"      bin/pi-web.js "FORK(bun)"
+check "site test site-pages guard" site/site.test.mjs "FORK(site-pages)"
 
 echo "== content invariants (upstream-adjacent)"
 check "package.json bun build"    package.json "bun --bun"

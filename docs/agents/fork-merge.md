@@ -56,6 +56,16 @@ merge. Verify with the marker grep plus the noted test.
 | `AGENTS.md` | this fork's notes; upstream's AGENTS.md changes are reconciled, not taken verbatim | read |
 | `docs/agents/chat-transcript.md` | `FORK(tts)`: the read-aloud section | read |
 | `scripts/check-fork.sh` | the fork's own checks, including the `FORK(tts)` ones | read |
+| `site/site.test.mjs` | `FORK(site-pages)`: the "scene bundle the workflow builds" test skips its `site-pages.yml` assertions when the fork-deleted workflow file is absent | `node --test site/site.test.mjs` (green on the fork) |
+
+## Fork-specific deletions of shared files
+
+Upstream has these; the fork removes them. Merging `upstream/main` re-adds
+them — re-delete, then verify the file is gone again.
+
+| File | Reason |
+| --- | --- |
+| `.github/workflows/site-pages.yml` | fork deployment is `pi-web.service` (bun `next start` on a VPS), not GitHub Pages. With no Pages site on the fork, the inherited `actions/configure-pages@v5` step 404s on every push that touches `package.json`/`site`/`demo`; the fork publishes no `kkccww21.github.io/pi-web` site. Re-delete on any merge that brings it back. |
 
 ## After each merge
 
